@@ -26,6 +26,25 @@ export interface Position {
 }
 
 /**
+ * Writes to `out`, a terminal, file or pipe, until a write fails: a dropped ssh connection or a
+ * closed pipe stops the output and nothing else. Without a listener, the 'error' event of the
+ * stream would end the process. `onError` is called on every such event.
+ */
+export function guardedWriter(
+  out: NodeJS.WriteStream,
+  onError?: () => void,
+): (text: string) => void {
+  let failed = false
+  out.on('error', () => {
+    failed = true
+    onError?.()
+  })
+  return (text) => {
+    if (!failed) out.write(text)
+  }
+}
+
+/**
  * The display of a run: turns every event of the engine into the lines that appear for it.
  * Without a terminal they are written continuously; the board arranges them itself.
  */

@@ -1,5 +1,5 @@
 import stringWidth from 'fast-string-width'
-import { type DisplayOptions, display, style, timeOfDay } from './display.ts'
+import { type DisplayOptions, display, guardedWriter, style, timeOfDay } from './display.ts'
 import {
   type Event,
   fold,
@@ -31,19 +31,19 @@ const GAP = 2
 /** Keys that leave the board once the batch is over: q, Q and a lone Esc; Ctrl+C as well. */
 const QUIT = new Set(['q', 'Q', '\x1b'])
 
-/** Lines one notch of the mouse wheel moves by. */
-const WHEEL_LINES = 3
-
-/** Mouse reporting: button events (1002) in SGR encoding (1006). */
-const MOUSE_ON = '\x1b[?1002h\x1b[?1006h'
-const MOUSE_OFF = '\x1b[?1006l\x1b[?1002l'
+/**
+ * Alternate scroll mode (1007): the terminal sends the mouse wheel as ↑ ↓. The board reports no
+ * mouse buttons, so the mouse selects text as in any other program.
+ */
+const WHEEL_ON = '\x1b[?1007h'
+const WHEEL_OFF = '\x1b[?1007l'
 
 /**
  * ↑ ↓ Home End as `ESC [` or `ESC O` (application cursor keys), PgUp PgDn and the other Home and
- * End as `ESC [ n ~`, a notch of the mouse wheel as `ESC [ < 64 or 65 ; x ; y M` (SGR).
+ * End as `ESC [ n ~`.
  */
-// biome-ignore lint/suspicious/noControlCharactersInRegex: terminal key and mouse sequences
-const SCROLL_INPUT = /\x1b(?:[[O]([ABHF])|\[([145678])~|\[<(6[45]);\d+;\d+M)/g
+// biome-ignore lint/suspicious/noControlCharactersInRegex: terminal key sequences
+const SCROLL_INPUT = /\x1b(?:[[O]([ABHF])|\[([145678])~)/g
 
 /**
  * The board: a fixed screen of header, task-graph, warnings, the transcripts of the run's
@@ -141,7 +141,7 @@ export function board(options: BoardOptions = {}, plan: Section[] = []) {
   /** Raw bytes as they arrive on stdin; only scrolls, `screen` shows the result. */
   const input = (data: Buffer | string) => {
     const page = Math.max(1, room - 1)
-    /** Lines each key or wheel direction of `SCROLL_INPUT` moves by. */
+    /** Lines each key of `SCROLL_INPUT` moves by. */
     const moves: Record<string, number> = {
       A: -1, // ↑
       B: 1, // ↓
@@ -153,13 +153,11 @@ export function board(options: BoardOptions = {}, plan: Section[] = []) {
       F: Infinity, // End, in three variants
       4: Infinity,
       8: Infinity,
-      64: -WHEEL_LINES, // wheel up
-      65: WHEEL_LINES, // wheel down
     }
     // ponytail: a sequence split across two chunks is dropped; buffer the tail if that shows.
-    for (const [, letter, keyCode, wheel] of String(data).matchAll(SCROLL_INPUT)) {
-      // Exactly one of the three groups matches, and only keys of `moves`.
-      scroll(moves[(letter ?? keyCode ?? wheel) as string] as number)
+    for (const [, letter, keyCode] of String(data).matchAll(SCROLL_INPUT)) {
+      // Exactly one of the two groups matches, and only keys of `moves`.
+      scroll(moves[(letter ?? keyCode) as string] as number)
     }
   }
 
@@ -346,11 +344,12 @@ function truncate(line: string, width: number): string {
 
 /**
  * Shows the board in the terminal `out` (alternate screen) and redraws it on every event, every
- * input and every resize. Keys and the mouse wheel are read from `input` in raw mode, where Ctrl+C
- * sends no SIGINT: it goes to `interrupt` instead. One board lasts the whole batch. `finish`
- * keeps it on the screen until the human quits with q, Esc or Ctrl+C. Leaving it returns to the
- * normal screen and writes the closing lines of every run there: summary, integration branch,
- * finish, and the overview of the batch.
+ * input and every resize. Keys, and with them the mouse wheel, are read from `input` in raw mode,
+ * where Ctrl+C sends no SIGINT: it goes to `interrupt` instead. One board lasts the whole batch.
+ * `finish` keeps it on the screen until the human quits with q, Esc or Ctrl+C. Leaving it returns
+ * to the normal screen and writes the closing lines of every run there: summary, integration
+ * branch, finish, and the overview of the batch. Once a write to `out` fails, nothing is written
+ * any more, and `finish` does not wait: nobody sees the board.
  */
 export function showBoard(
   out: NodeJS.WriteStream,
@@ -363,9 +362,17 @@ export function showBoard(
   const closing: string[] = []
   /** Ends the wait of `finish`; set while the board waits for the human. */
   let waiting: (() => void) | undefined
+  /** A write to the terminal failed. */
+  let gone = false
+  const write = guardedWriter(out, () => {
+    gone = true
+    if (waiting) close()
+  })
   const draw = () => {
     const lines = b.screen(out.columns || 100, out.rows || 30)
-    if (active) out.write(`\x1b[H${lines.join('\x1b[K\n')}\x1b[K\x1b[J`)
+    // Each line is cleared before it is written: a clear behind a full line would erase its last
+    // column. The screen fills the window, so nothing stays below it.
+    if (active) write(`\x1b[H\x1b[K${lines.join('\n\x1b[K')}`)
   }
   const read = (data: Buffer) => {
     b.input(data)
@@ -382,26 +389,26 @@ export function showBoard(
     out.off('resize', draw)
     if (input.isTTY) {
       input.off('data', read)
-      // Before raw mode ends, so that no mouse report gets echoed.
-      out.write(MOUSE_OFF)
+      // Before raw mode ends, so that no turn of the wheel gets echoed.
+      write(WHEEL_OFF)
       input.setRawMode(false)
       // Otherwise reading stdin keeps the process alive.
       input.pause()
     }
-    out.write('\x1b[?7h\x1b[?25h\x1b[?1049l')
-    for (const l of closing) out.write(`${l}\n`)
+    write('\x1b[?7h\x1b[?25h\x1b[?1049l')
+    for (const l of closing) write(`${l}\n`)
     waiting?.()
   }
   // Alternate screen, cursor off, no line wrap: should the terminal draw a character wider than
   // measured, it cuts the line off instead of shifting the board.
-  out.write('\x1b[?1049h\x1b[?25l\x1b[?7l')
+  write('\x1b[?1049h\x1b[?25l\x1b[?7l')
   out.on('resize', draw)
   process.once('exit', close)
   if (input.isTTY) {
     input.setRawMode(true)
     input.on('data', read)
     input.resume()
-    out.write(MOUSE_ON)
+    write(WHEEL_ON)
   }
   const report = (e: Event) => {
     const lines = b.report(e)
@@ -413,12 +420,12 @@ export function showBoard(
     new Promise<void>((resolve) => {
       // A board closed early (an error) has written its closing lines already.
       if (!active) {
-        for (const l of overview) out.write(`${l}\n`)
+        for (const l of overview) write(`${l}\n`)
         return resolve()
       }
       closing.push(...overview)
-      // Without keys on stdin nobody could leave the board.
-      if (!input.isTTY) {
+      // Without keys on stdin or without a terminal to see it, nobody could leave the board.
+      if (!input.isTTY || gone) {
         close()
         return resolve()
       }

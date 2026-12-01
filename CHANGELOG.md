@@ -16,6 +16,9 @@ All notable changes to groundhog. The format follows [Keep a Changelog](https://
 ### Fixed
 
 - **Wide characters on the board.** The board measures lines in terminal cells, so a line with Chinese, Japanese or emoji is cut to the width of the window without cutting a character in half.
+- **Last column of the board.** The `…` of a cut line shows again, and the rules reach the edge of the window.
+- **Selecting text on the board.** The board no longer captures the mouse, so you can select and copy text as in any other program. The mouse wheel still scrolls the transcript, in terminals with alternate scroll mode.
+- **A terminal that is gone.** A failing write, for example after a dropped ssh connection or into a closed pipe, no longer crashes groundhog. It stops writing and goes on.
 
 ### Security
 

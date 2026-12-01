@@ -4,7 +4,7 @@ import { abortGuard } from './abort.ts'
 import { board, type Section, showBoard } from './board.ts'
 import { claudeAgent } from './claude.ts'
 import { systemClock } from './clock.ts'
-import { display, type Position } from './display.ts'
+import { display, guardedWriter, type Position } from './display.ts'
 import { driveRun, type RunResult } from './engine.ts'
 import { type Exec, herdrReporter } from './herdr.ts'
 import { openLog } from './log.ts'
@@ -19,6 +19,7 @@ export interface ProcessAdapter {
   env: NodeJS.ProcessEnv
   stdin: NodeJS.ReadStream
   stdout: NodeJS.WriteStream
+  stderr: NodeJS.WriteStream
   /** Listens to a signal, or to `exit` at the end of the process. */
   on(event: NodeJS.Signals | 'exit', listener: (signal: NodeJS.Signals) => void): unknown
   off(event: NodeJS.Signals | 'exit', listener: (signal: NodeJS.Signals) => void): unknown
@@ -37,6 +38,9 @@ export const systemProcess: ProcessAdapter = {
   get stdout() {
     return process.stdout
   },
+  get stderr() {
+    return process.stderr
+  },
   on: (event, listener) => process.on(event, listener),
   off: (event, listener) => process.off(event, listener),
   exit: (code) => process.exit(code),
@@ -52,12 +56,16 @@ export async function runSpecs(
   io: ProcessAdapter,
   { start: startWith = start, drive = driveRun } = {},
 ): Promise<number> {
+  // Before anything is written: from here on, no failing write to stdout or stderr ends the
+  // process. Errors still go to stderr through `console`, which only needs the listener.
+  const write = guardedWriter(io.stdout)
+  io.stderr.on('error', () => {})
   const output = { output: io.stdout }
   p.intro(`groundhog ${VERSION}`, output)
   const herdr = herdrReporter({
     env: io.env,
     isTerminal: io.stdout.isTTY === true,
-    write: (text) => io.stdout.write(text),
+    write,
     exec: io.exec,
   })
   // On 'exit', so that the pane is also freed after a hard exit or a crash.
@@ -90,7 +98,7 @@ export async function runSpecs(
     }
     shown = screen
     result = await runBatch(ready.specs, (spec, position) =>
-      run({ ready, spec, position, io, report: herdr.report, shown: screen, drive }),
+      run({ ready, spec, position, io, write, report: herdr.report, shown: screen, drive }),
     )
   } finally {
     // No run works any more: the lock is free while the board waits for the human.
@@ -98,7 +106,7 @@ export async function runSpecs(
   }
   const { exitCode, overview } = result
   if (!shown) {
-    for (const line of overview) io.stdout.write(`${line}\n`)
+    for (const line of overview) write(`${line}\n`)
     return exitCode
   }
   // A signal while the board waits leaves it like q, so 'exit' still releases Herdr.
@@ -165,6 +173,7 @@ async function run({
   spec,
   position,
   io,
+  write,
   report,
   shown,
   drive,
@@ -173,6 +182,8 @@ async function run({
   spec: number
   position: Position
   io: ProcessAdapter
+  /** Writes to stdout until that fails once. */
+  write: (text: string) => void
   /** Gets every event after the display. */
   report: (e: Event) => void
   /** The board of the batch on the screen; without a terminal there is none. */
@@ -202,7 +213,7 @@ async function run({
     } else {
       const lines = display({ logDir: log.path, position })
       show = (e) => {
-        for (const line of lines(e)) io.stdout.write(`${line}\n`)
+        for (const line of lines(e)) write(`${line}\n`)
       }
     }
     const guard = abortGuard({

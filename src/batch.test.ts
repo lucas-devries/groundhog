@@ -72,6 +72,7 @@ function fakeProcess({
   const io: ProcessAdapter = {
     env,
     stdin,
+    stderr: new EventEmitter() as NodeJS.WriteStream,
     stdout: Object.assign(stdout, {
       isTTY,
       columns: 80,
@@ -277,6 +278,38 @@ test('every run of the batch has its own log and continuous output', async () =>
   expect(output()).toContain('Spec #57 (1/2)')
   expect(output()).toContain('Spec #58 (2/2)')
   expect(output()).toContain('#57 green\n#58 green\n')
+})
+
+test('a write error on the continuous output stops the output and nothing else', async () => {
+  const fake = fakeProcess({ env: { HC_TERMINAL_ID: 't1' }, isTTY: false })
+  /** What was written up to the error. */
+  let before = ''
+  const gone = () => {
+    before = fake.output()
+    // Without a listener the 'error' event of a closed pipe would end the process.
+    fake.io.stdout.emit('error', new Error('write EPIPE'))
+    return green
+  }
+
+  const { exitCode, driven } = await runs([57, 58], [gone, () => green], fake)
+  fake.send('exit')
+
+  expect(exitCode).toBe(0)
+  expect(driven).toHaveLength(2)
+  expect(before).toContain('Spec #57')
+  // Neither the display nor the overview nor Herdr writes any more.
+  expect(fake.output()).toBe(before)
+})
+
+test('a write error on stderr does not end the process', async () => {
+  const gone = () => {
+    // The terminal is gone for stderr too, where the message of an aborted run goes.
+    fake.io.stderr.emit('error', new Error('write EIO'))
+    return green
+  }
+  const fake = fakeProcess()
+
+  expect((await runs([57], [gone], fake)).exitCode).toBe(0)
 })
 
 test.each([false, true])(

@@ -450,9 +450,6 @@ const KEY = {
   pageDown: '\x1b[6~',
   home: '\x1b[H',
   end: '\x1b[F',
-  // SGR mouse reports: button, column, row.
-  wheelUp: '\x1b[<64;5;5M',
-  wheelDown: '\x1b[<65;5;5M',
 }
 
 /**
@@ -524,23 +521,6 @@ test('keys in the variants of other terminals, also several in one chunk', () =>
   }
 })
 
-test('a notch of the mouse wheel moves three lines, back to the end follows the live end', () => {
-  const { b, say, view, shown } = scrollable()
-  b.input(KEY.wheelUp)
-  expect(shown()).toEqual([14, 15, 16, 17])
-  // Several notches in one chunk, anywhere in the window.
-  b.input(Buffer.from('\x1b[<64;1;1M\x1b[<64;60;10M'))
-  expect(shown()).toEqual([8, 9, 10, 11])
-  b.input(KEY.wheelDown)
-  expect(shown()).toEqual([11, 12, 13, 14])
-  say(1)
-  expect(view().at(-1)).toBe('↓ 1 new line · End to follow')
-  b.input(KEY.wheelDown.repeat(3))
-  expect(view().at(-1)).toBe('')
-  say(1)
-  expect(shown()).toEqual([19, 20, 21, 22])
-})
-
 test('unknown bytes are ignored', () => {
   const { b, view } = scrollable()
   b.input(KEY.up)
@@ -548,9 +528,6 @@ test('unknown bytes are ignored', () => {
   // Letters, Ctrl+C, a bare Escape, ← →, Delete, Shift+↑ and F5.
   for (const bytes of ['jkq G', '\x03', '\x1b', '\x1b[D\x1b[C', '\x1b[3~', '\x1b[1;2A', '\x1b[15~'])
     b.input(bytes)
-  // Mouse: left click and release, middle and right click, drag, wheel to the left and right.
-  b.input('\x1b[<0;5;5M\x1b[<0;5;5m\x1b[<1;5;5M\x1b[<2;5;5M\x1b[<32;6;5M')
-  b.input('\x1b[<66;5;5M\x1b[<67;5;5M')
   b.input(Buffer.from([0xff, 0x00]))
   expect(view()).toEqual(before)
 })
@@ -818,14 +795,14 @@ function terminal(isTTY = true) {
 test('in the terminal: alternate screen, redrawn on event and resize, closing lines on the normal screen', () => {
   const { out, written, show } = terminal()
   const { report, close } = show('/repo/.git/groundhog/runs/x')
-  expect(written.splice(0, 2)).toEqual(['\x1b[?1049h\x1b[?25l\x1b[?7l', '\x1b[?1002h\x1b[?1006h'])
+  expect(written.splice(0, 2)).toEqual(['\x1b[?1049h\x1b[?25l\x1b[?7l', '\x1b[?1007h'])
 
   report(started)
   report(graph(ticket(27)))
   expect(written).toHaveLength(2)
   out.rows = 4
   out.emit('resize')
-  expect(written.pop()?.split('\x1b[K\n')).toHaveLength(4)
+  expect(written.pop()?.split('\n')).toHaveLength(4)
 
   written.length = 0
   report({ type: 'run-finished', finish: { type: 'none' }, summary: '# Summary', time: 0 })
@@ -835,13 +812,23 @@ test('in the terminal: alternate screen, redrawn on event and resize, closing li
 
   written.length = 0
   close()
-  expect(written.slice(0, 2)).toEqual(['\x1b[?1006l\x1b[?1002l', '\x1b[?7h\x1b[?25h\x1b[?1049l'])
+  expect(written.slice(0, 2)).toEqual(['\x1b[?1007l', '\x1b[?7h\x1b[?25h\x1b[?1049l'])
   expect(written).toContain('# Summary\n')
   expect(written.at(-1)).toBe('Summary: /repo/.git/groundhog/runs/x/summary.md\n')
 
   // Afterwards nothing draws over the closing lines any more.
   out.emit('resize')
   expect(written.at(-1)).toBe('Summary: /repo/.git/groundhog/runs/x/summary.md\n')
+})
+
+test('in the terminal: each line is cleared before it is written, so the last column stays', () => {
+  const { out, written, show } = terminal()
+  out.rows = 3
+  show().report(started)
+  // Nothing is erased behind the last character of a full line, nor behind the last line.
+  const head = '\x1b[2mgroundhog 1.2.3 · Spec #25 · …\x1b[0m'
+  const line = `\x1b[2m${'─'.repeat(30)}\x1b[0m`
+  expect(written.at(-1)).toBe(`\x1b[H\x1b[K${head}\n\x1b[K${line}\n\x1b[K`)
 })
 
 test.each([
@@ -894,6 +881,41 @@ test('in the terminal: without a terminal on stdin, or after an error closed it,
   }
 })
 
+test('in the terminal: a write error stops the drawing and nothing else', () => {
+  const { out, input, written, stdin, show, interrupts } = terminal()
+  const { report, close } = show()
+  report(started)
+  // Without a listener the 'error' event of a dropped connection would end the process.
+  out.emit('error', new Error('write EIO'))
+  written.length = 0
+
+  report(graph(ticket(27)))
+  out.emit('resize')
+  input.emit('data', Buffer.from('\x03'))
+  expect(interrupts()).toBe(1)
+  // Node reports every further write that fails; none of them may end the process either.
+  out.emit('error', new Error('write EIO'))
+  stdin.length = 0
+  close()
+  expect(stdin).toEqual(['raw false', 'pause'])
+  expect(written).toEqual([])
+})
+
+test.each(['before', 'during'])(
+  'in the terminal: a write error %s waiting after the batch ends the wait',
+  async (when) => {
+    const { out, show } = terminal()
+    const { report, finish } = show()
+    report(started)
+    const gone = () => out.emit('error', new Error('write EIO'))
+    if (when === 'before') gone()
+    const leaving = finish([], 0)
+    if (when === 'during') gone()
+    // Nobody sees the board any more, so nobody is going to quit it.
+    await leaving
+  },
+)
+
 test('the footer names the outcome of the batch by its exit code', () => {
   for (const [code, outcome] of [
     [0, '✔ Finished'],
@@ -912,8 +934,8 @@ test('in the terminal: reads keys in raw mode, redraws on each, hands Ctrl+C on,
   const { input, written, stdin, show, interrupts } = terminal()
   const { report, close } = show()
   expect(stdin).toEqual(['raw true', 'resume'])
-  // Mouse reporting: button events, SGR encoding.
-  expect(written.at(-1)).toBe('\x1b[?1002h\x1b[?1006h')
+  // Alternate scroll mode: the wheel arrives as ↑ ↓. No mouse reporting, the mouse selects text.
+  expect(written.at(-1)).toBe('\x1b[?1007h')
   report(started)
   for (let i = 1; i <= 5; i++) report(assistant(27, `line ${i}`))
 
@@ -925,24 +947,23 @@ test('in the terminal: reads keys in raw mode, redraws on each, hands Ctrl+C on,
   input.emit('data', Buffer.from('\x03'))
   expect(written).toHaveLength(2)
   expect(interrupts()).toBe(1)
-  input.emit('data', Buffer.from(KEY.wheelUp))
-  expect(written.pop()).toContain('End to follow')
   input.emit('data', Buffer.from('\x03\x03'))
   expect(interrupts()).toBe(3)
+  expect(written.join('')).not.toMatch(/\?100[0236]/)
 
   stdin.length = 0
   written.length = 0
   close()
   close()
   expect(stdin).toEqual(['raw false', 'pause'])
-  expect(written).toEqual(['\x1b[?1006l\x1b[?1002l', '\x1b[?7h\x1b[?25h\x1b[?1049l'])
+  expect(written).toEqual(['\x1b[?1007l', '\x1b[?7h\x1b[?25h\x1b[?1049l'])
   input.emit('data', Buffer.from('\x03'))
   expect(written).toHaveLength(2)
   expect(interrupts()).toBe(3)
   expect(input.listenerCount('data')).toBe(0)
 })
 
-test('in the terminal: quitting after the batch and the exit of the process leave raw mode and mouse reporting', () => {
+test('in the terminal: quitting after the batch and the exit of the process leave raw mode and alternate scroll mode', () => {
   for (const end of ['run', 'exit']) {
     const { input, written, stdin, show } = terminal()
     const before = process.listeners('exit')
@@ -953,7 +974,7 @@ test('in the terminal: quitting after the batch and the exit of the process leav
       input.emit('data', Buffer.from('q'))
     } else for (const l of process.listeners('exit')) if (!before.includes(l)) (l as () => void)()
     expect(stdin.slice(-2)).toEqual(['raw false', 'pause'])
-    expect(written.join('')).toContain('\x1b[?1006l\x1b[?1002l')
+    expect(written.join('')).toContain('\x1b[?1007l')
   }
 })
 
@@ -961,7 +982,7 @@ test('in the terminal: without a terminal on stdin, stdin is not touched', () =>
   const { input, written, stdin, show } = terminal(false)
   show().close()
   expect(stdin).toEqual([])
-  // Mouse reports would arrive on a stdin nobody reads.
+  // The arrow keys of the wheel would arrive on a stdin nobody reads.
   expect(written.join('')).not.toContain('?100')
   expect(input.listenerCount('data')).toBe(0)
 })
