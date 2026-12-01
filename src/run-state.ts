@@ -73,7 +73,9 @@ export interface RunState {
   finished?: Extract<Event, { type: 'run-finished' }>
   /** The latest task-graph. */
   graph: GraphTicket[]
-  /** Share of closed tickets in the latest task-graph, in percent; 0 before the first one. */
+  /** Closed tickets in `graph`. */
+  closed: number
+  /** Share of closed tickets in the latest task-graph, in percent; 0 while no ticket is known. */
   progress: number
   /** The integration branch of the run; empty before its start. */
   integration: string
@@ -113,7 +115,15 @@ export interface TicketState {
 
 /** The state before the first event; `graph` is what is known of the tickets until then. */
 export function newRunState(graph: GraphTicket[] = []): RunState {
-  return { graph, progress: 0, integration: '', tickets: new Map() }
+  const state: RunState = { graph: [], closed: 0, progress: 0, integration: '', tickets: new Map() }
+  if (graph.length) setGraph(state, graph)
+  return state
+}
+
+function setGraph(state: RunState, tickets: GraphTicket[]) {
+  state.graph = tickets
+  state.closed = tickets.filter((t) => !t.open).length
+  state.progress = tickets.length ? Math.round((state.closed / tickets.length) * 100) : 100
 }
 
 /**
@@ -126,12 +136,9 @@ export function fold(state: RunState, e: Event): RunState {
       state.started = e
       state.integration = integrationBranch(e.spec)
       break
-    case 'task-graph': {
-      state.graph = e.tickets
-      const closed = e.tickets.filter((t) => !t.open).length
-      state.progress = e.tickets.length ? Math.round((closed / e.tickets.length) * 100) : 100
+    case 'task-graph':
+      setGraph(state, e.tickets)
       break
-    }
     case 'push':
       // The finish pushes to the target branch too; the head only tracks the integration branch.
       if (e.branch === state.integration) state.head = e.commit

@@ -281,7 +281,7 @@ export function transcriber(): (line: string) => TranscriptItem[] {
         const text =
           typeof c.content === 'string'
             ? c.content
-            : (c.content ?? []).map((x) => x.text ?? '').join(' ')
+            : (c.content ?? []).map((x) => x.text ?? '').join('\n')
         const done = c.tool_use_id ? agents.get(c.tool_use_id) : undefined
         if (done) {
           const status = l.tool_use_result?.status

@@ -25,6 +25,36 @@ export interface Position {
   total: number
 }
 
+/** How a header names groundhog: with its version, where the run knows it. */
+export function programName({ groundhog }: Record<string, string>): string {
+  return groundhog ? `groundhog ${groundhog}` : 'groundhog'
+}
+
+/** How a header names a spec; in a batch of more than one with the place of its run. */
+export function specPlace(spec: number, position?: Position): string {
+  const place = position && position.total > 1 ? ` (${position.index}/${position.total})` : ''
+  return `Spec #${spec}${place}`
+}
+
+/**
+ * Writes to `out`, a terminal, file or pipe, until a write fails: a dropped ssh connection or a
+ * closed pipe stops the output and nothing else. Without a listener, the 'error' event of the
+ * stream would end the process. `onError` is called on every such event.
+ */
+export function guardedWriter(
+  out: NodeJS.WriteStream,
+  onError?: () => void,
+): (text: string) => void {
+  let failed = false
+  out.on('error', () => {
+    failed = true
+    onError?.()
+  })
+  return (text) => {
+    if (!failed) out.write(text)
+  }
+}
+
 /**
  * The display of a run: turns every event of the engine into the lines that appear for it.
  * Without a terminal they are written continuously; the board arranges them itself.
@@ -39,6 +69,12 @@ export function display(options: DisplayOptions = {}): (e: Event) => string[] {
     return l.length > n ? `${l.slice(0, n - 1)}…` : l
   }
 
+  /** The output of a command below its red line, a check's or `setup`'s; `select` says which lines. */
+  const outputLines = (output: string, select: (lines: string[]) => string[]) =>
+    select(stripVTControlCharacters(output).split(/\r\n|\r|\n/)).map(
+      (l) => `  │ ${short(l, width - 4, true)}`,
+    )
+
   const state = newRunState()
   const transcriptItems = transcriber()
 
@@ -47,35 +83,54 @@ export function display(options: DisplayOptions = {}): (e: Event) => string[] {
     switch (e.type) {
       case 'session-output':
         return transcriptItems(e.line).flatMap((t) => {
-          if (t.kind === 'text')
-            return t.text
-              .split('\n')
-              .filter((l) => l.trim())
-              .map((l) => `  │ ${short(l, width - 4)}`)
+          // An empty line sets apart each text, tool call of the session and finished subagent.
+          if (t.kind === 'text') {
+            const text = stripVTControlCharacters(t.text)
+              .replace(/\r/g, '')
+              .replace(/^\s*\n/, '')
+              .trimEnd()
+              .replace(/\n(\s*\n)+/g, '\n\n')
+            if (!text) return []
+            const indented = text.split('\n').map((l, i) => {
+              const marker = i === 0 ? '⏺ ' : '  '
+              return l && `${marker}${short(l, width - 2, true)}`
+            })
+            return ['', ...indented]
+          }
           if (t.kind === 'tool') {
-            const by = t.agent ? `↳ ${t.agent} · ` : ''
-            const argument = short(t.argument, width - 8 - t.name.length - by.length)
-            return [`  │ ${s.dim(by)}${s.cyan('⏺')} ${s.bold(t.name)} ${s.dim(argument)}`]
+            const by = t.agent ? `  ↳ ${t.agent} · ` : ''
+            const argument = short(t.argument, width - 3 - t.name.length - by.length)
+            const call = `${s.dim(by)}${s.cyan('⏺')} ${s.bold(t.name)} ${s.dim(argument)}`
+            return t.agent ? [call] : ['', call]
           }
           if (t.kind === 'agent-done') {
             const [mark, verb] = t.error ? [s.red('✘'), 'failed'] : [s.green('✔'), 'done']
             const head = `${t.agent} ${verb}`
-            const report = t.report ? ` · ${short(t.report, width - 10 - head.length)}` : ''
-            return [`  │ ${mark} ${s.bold(t.agent)} ${verb}${s.dim(report)}`]
+            const report = t.report ? ` · ${short(t.report, width - 5 - head.length)}` : ''
+            return ['', `${mark} ${s.bold(t.agent)} ${verb}${s.dim(report)}`]
           }
           if (t.kind === 'result') {
-            return [`  │   ${(t.error ? s.red : s.dim)(`⎿ ${short(t.text, width - 8)}`)}`]
+            const filled = stripVTControlCharacters(t.text)
+              .replace(/\t/g, '  ')
+              .split(/[\r\n]+/)
+              .filter((l) => l.trim())
+            // A result without any line still shows its mark, so that a failed one stays visible.
+            const shown = filled.length ? filled.slice(0, RESULT_MAX) : ['']
+            const hidden = filled.length - shown.length
+            if (hidden > 0) shown.push(leftOut(hidden))
+            const color = t.error ? s.red : s.dim
+            return shown.map((l, i) => {
+              const marker = i === 0 ? '⎿ ' : '  '
+              return `  ${color(`${marker}${short(l.trimEnd(), width - 4, true)}`)}`
+            })
           }
-          return diff(t, width - 6, s).map((l) => `  │   ${l}`)
+          return diff(t, width - 2, s).map((l) => `  ${l}`)
         })
       case 'run-started': {
-        const version = e.versions.groundhog ? ` ${e.versions.groundhog}` : ''
         const finish = FINISH[e.choice.finish]
-        const { position } = options
-        const place = position && position.total > 1 ? ` (${position.index}/${position.total})` : ''
         return [
           s.dim(
-            `groundhog${version} · Spec #${e.spec}${place} · target branch ${e.choice.targetBranch} · finish ${finish}`,
+            `${programName(e.versions)} · ${specPlace(e.spec, options.position)} · target branch ${e.choice.targetBranch} · finish ${finish}`,
           ),
         ]
       }
@@ -89,7 +144,14 @@ export function display(options: DisplayOptions = {}): (e: Event) => string[] {
           s.yellow(`  ⛔ Block: ${short(`${b.tool} ${b.command}`, width - 11)}`),
         )
       case 'verification':
-        return [`  ${e.ok ? s.green('✔') : s.red('✘')} ${e.name}`]
+        // The green ones share one line, once the attempt has finished.
+        if (e.ok) return []
+        return [`  ${s.red('✘')} ${e.name}`, ...outputLines(e.output ?? '', lastFilled)]
+      case 'attempt-finished': {
+        const green = e.verifications.filter((v) => v.ok).length
+        if (!green) return []
+        return [`  ${s.green('✔')} ${green} verification${green === 1 ? '' : 's'} green`]
+      }
       case 'pause':
         return [s.yellow(`  ⏸ Usage limit reached, pause until ${timeOfDay(e.reset, e.time)}`)]
       case 'push':
@@ -108,9 +170,7 @@ export function display(options: DisplayOptions = {}): (e: Event) => string[] {
         if (e.reason === 'setup') {
           return [
             `  ${s.red('✘')} Setup: ${e.command}`,
-            ...truncateFromStart(stripVTControlCharacters(e.output).replace(/\r/g, ''))
-              .split('\n')
-              .map((l) => `  │ ${short(l, width - 4, true)}`),
+            ...outputLines(e.output, (all) => truncateFromStart(all.join('\n')).split('\n')),
             s.red('■ Run halted: setup failed, no ticket was taken'),
           ]
         }
@@ -192,6 +252,21 @@ export function style(color: boolean) {
         : t
     },
   }
+}
+
+/** Lines of a tool result the transcript shows. */
+const RESULT_MAX = 3
+
+/** Lines of a red check's output the transcript shows. */
+const CHECK_MAX = 8
+
+const leftOut = (n: number) => `… +${n} line${n === 1 ? '' : 's'}`
+
+/** The last lines that are not empty, below the count of those before them. */
+function lastFilled(lines: string[]): string[] {
+  const filled = lines.filter((l) => l.trim())
+  const hidden = filled.length - CHECK_MAX
+  return hidden > 0 ? [leftOut(hidden), ...filled.slice(hidden)] : filled
 }
 
 const DIFF_MAX = 12

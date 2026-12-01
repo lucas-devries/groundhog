@@ -322,6 +322,16 @@ test('a line of the stream becomes transcript items that know nothing of stream-
     { kind: 'diff', file: '/repo/b.ts', hunks: [{ oldStart: 1, newStart: 1, lines: ['+x'] }] },
   ])
   expect(transcriptItems('stderr, not JSON')).toEqual([])
+  // No recording has a result in several parts.
+  const parts = [{ text: 'one\ntwo' }, { text: 'three' }]
+  expect(
+    transcriptItems(
+      JSON.stringify({
+        type: 'user',
+        message: { content: [{ type: 'tool_result', content: parts }] },
+      }),
+    ),
+  ).toEqual([{ kind: 'result', text: 'one\ntwo\nthree', error: false }])
 })
 
 test('the installed skills and plugin versions come from the init event of /usage', () => {

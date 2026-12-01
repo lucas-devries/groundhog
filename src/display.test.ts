@@ -57,14 +57,17 @@ test('the tool calls of a subagent carry its name, and its end shows as done wit
     ]),
   ).toBe(
     [
-      '  │ ⏺ Agent Spec review',
-      '  │ ↳ Spec review · ⏺ Bash git diff',
-      '  │ ✔ Spec review done · No gaps.',
+      '',
+      '⏺ Agent Spec review',
+      // A subagent's call stays compact below the call that started it.
+      '  ↳ Spec review · ⏺ Bash git diff',
+      '',
+      '✔ Spec review done · No gaps.',
     ].join('\n'),
   )
 })
 
-test('the transcript shows text, tool calls with the most important argument and results on one line', () => {
+test('the transcript shows text, tool calls with the most important argument and results line by line', () => {
   expect(
     text([
       assistant({ type: 'text', text: 'I read the tests first.' }),
@@ -84,14 +87,69 @@ test('the transcript shows text, tool calls with the most important argument and
     ]),
   ).toBe(
     [
-      '  │ I read the tests first.',
-      '  │ ⏺ Bash npm test',
-      '  │   ⎿ ✔ one ✔ two ℹ pass 2',
-      '  │ ⏺ Read /repo/a.ts',
-      '  │   ⎿ File not found',
-      '  │   ⎿ red on',
+      '',
+      '⏺ I read the tests first.',
+      '',
+      '⏺ Bash npm test',
+      '  ⎿ ✔ one',
+      '    ✔ two',
+      '    ℹ pass 2',
+      '',
+      '⏺ Read /repo/a.ts',
+      '  ⎿ File',
+      '    not found',
+      '  ⎿ red',
+      '    on',
     ].join('\n'),
   )
+})
+
+test('a text starts with ⏺, keeps its indentation and spacing, and several blank lines collapse into one', () => {
+  const said = [
+    '',
+    '  ',
+    'The fix:',
+    '',
+    '    if (a)  return b   // aligned',
+    '\tdone()',
+    '',
+    ' \t',
+    '',
+    'Done.\r',
+    '',
+    '',
+  ].join('\n')
+
+  expect(display()(assistant({ type: 'text', text: said }))).toEqual([
+    '',
+    '⏺ The fix:',
+    '',
+    '      if (a)  return b   // aligned',
+    '  \tdone()',
+    '',
+    '  Done.',
+  ])
+  // Nothing visible, no empty line either.
+  expect(display()(assistant({ type: 'text', text: '\x1b[2K\n' }))).toEqual([])
+})
+
+test('a result shows its first 3 lines that are not empty, keeps their indentation and counts the rest', () => {
+  expect(
+    display()(result('\n  FAIL a.test.ts\r\n \t\n\x1b[2K\n    expected 1\n\nat a.ts:3\nfour\n')),
+  ).toEqual(['  ⎿   FAIL a.test.ts', '        expected 1', '    at a.ts:3', '    … +1 line'])
+  expect(display()(result('one\ntwo\nthree'))).toEqual(['  ⎿ one', '    two', '    three'])
+  // A lone carriage return breaks the line too; a tab counts as the two columns it takes.
+  expect(display({ width: 12 })(result('50%\r100%\n\tindented'))).toEqual([
+    '  ⎿ 50%',
+    '    100%',
+    '      inden…',
+  ])
+  // A result without a line still shows, so that a failed one is noticed.
+  expect(display()(result('\n', { is_error: true }))).toEqual(['  ⎿ '])
+  expect(display({ width: 10 })(result('abcdefghij\nklmnopqrst'))).toEqual([
+    '  ⎿ abcde…',
+    '    klmno…',
+  ])
 })
 
 test('a change appears as a diff from structuredPatch, a new file from content, at most 12 lines', () => {
@@ -126,21 +184,18 @@ test('a change appears as a diff from structuredPatch, a new file from content, 
     ]),
   ).toBe(
     [
-      '  │   ⎿ 2 lines added, 2 removed',
-      '  │        7   a',
-      '  │        8 - b',
-      '  │        8 + c',
-      '  │        9 + d',
-      '  │       10   e',
-      '  │       20 - x',
-      '  │   ⎿ 14 lines added, 0 removed',
-      ...Array.from(
-        { length: 12 },
-        (_, i) => `  │     ${String(i + 1).padStart(4)} + line ${i + 1}`,
-      ),
-      '  │          … 2 more lines',
-      '  │   ⎿ 1 line added, 0 removed',
-      '  │        1 + one',
+      '  ⎿ 2 lines added, 2 removed',
+      '       7   a',
+      '       8 - b',
+      '       8 + c',
+      '       9 + d',
+      '      10   e',
+      '      20 - x',
+      '  ⎿ 14 lines added, 0 removed',
+      ...Array.from({ length: 12 }, (_, i) => `    ${String(i + 1).padStart(4)} + line ${i + 1}`),
+      '         … 2 more lines',
+      '  ⎿ 1 line added, 0 removed',
+      '       1 + one',
     ].join('\n'),
   )
 })
@@ -174,10 +229,23 @@ test('state changes of the tickets, verifications, blocks and warnings appear as
       }),
       t({ type: 'verification', name: 'Session successful', ok: true }),
       t({ type: 'verification', name: 'Check: npm test', ok: false, output: '1 failed' }),
+      t({
+        type: 'attempt-finished',
+        attempt: 1,
+        verifications: [
+          { name: 'Session successful', ok: true },
+          { name: 'Check: npm test', ok: false },
+        ],
+      }),
       t({ type: 'attempt-started', attempt: 2, of: 3 }),
       t({ type: 'pause', reset: at(3, 10) }),
       t({ type: 'pause', reset: at(3, 10, 27) }),
       t({ type: 'verification', name: 'Check: npm test', ok: true }),
+      t({
+        type: 'attempt-finished',
+        attempt: 2,
+        verifications: [{ name: 'Check: npm test', ok: true }],
+      }),
       { type: 'push', branch: 'spec/25', commit: 'abcdef1234567890', time: at(2) },
       t({ type: 'ticket-done', commit: 'abcdef1234567890', attempts: 2 }),
       t({ type: 'ticket-taken', ticket: 27 }),
@@ -194,12 +262,13 @@ test('state changes of the tickets, verifications, blocks and warnings appear as
       // The reason is only in the log.
       '  ⛔ Block: Bash rm -rf ~/.ssh',
       '  ⛔ Block: Write /etc/hosts',
-      '  ✔ Session successful',
       '  ✘ Check: npm test',
+      '  │ 1 failed',
+      '  ✔ 1 verification green',
       '  ▶ Attempt 2 of 3',
       '  ⏸ Usage limit reached, pause until 03:10',
       '  ⏸ Usage limit reached, pause until 27/11 03:10',
-      '  ✔ Check: npm test',
+      '  ✔ 1 verification green',
       '  ↑ spec/25 pushed: abcdef1',
       '✔ #26 done in attempt 2 · commit abcdef1',
       '',
@@ -208,6 +277,59 @@ test('state changes of the tickets, verifications, blocks and warnings appear as
       '⚠ Comment on #27 failed: boom',
       '■ Run halted at #28: usage limit without reset time, continues only with credit',
     ].join('\n'),
+  )
+})
+
+const verified = (name: string, ok: boolean, checkOutput?: string): Event => ({
+  type: 'verification',
+  ticket: 2,
+  name,
+  ok,
+  ...(checkOutput === undefined
+    ? {}
+    : { command: name.replace('Check: ', ''), output: checkOutput }),
+  time: 0,
+})
+
+test('a red verification shows the last 8 lines of its output that are not empty and counts the rest', () => {
+  const printed = Array.from({ length: 11 }, (_, i) => `line ${i + 1}\r\n \t\n`).join('')
+
+  expect(display()(verified('Check: npm test', false, `${printed}\x1b[2K\n`))).toEqual([
+    '  ✘ Check: npm test',
+    '  │ … +3 lines',
+    ...Array.from({ length: 8 }, (_, i) => `  │ line ${i + 4}`),
+  ])
+  // Up to 8 lines all show; indentation stays, colours go, a long line is cut.
+  expect(
+    display({ width: 16 })(
+      verified('Check: npm test', false, 'FAIL\r\n  \x1b[31mexpected\x1b[0m 1\n\nabcdefghijklmn'),
+    ),
+  ).toEqual(['  ✘ Check: npm test', '  │ FAIL', '  │   expected 1', '  │ abcdefghijk…'])
+  expect(display()(verified('Check: npm test', false, '1\n2\n3\n4\n5\n6\n7\n8\n9'))[1]).toBe(
+    '  │ … +1 line',
+  )
+})
+
+test('a red verification without output shows only the red line', () => {
+  expect(display()(verified('working tree clean', false))).toEqual(['  ✘ working tree clean'])
+  expect(display()(verified('Check: false', false, '\n \n'))).toEqual(['  ✘ Check: false'])
+})
+
+test.each([
+  { green: 3, lines: ['  ✔ 3 verifications green'] },
+  { green: 1, lines: ['  ✔ 1 verification green'] },
+  { green: 0, lines: [] },
+])('green verifications get one line after the attempt: $green green', ({ green, lines }) => {
+  const show = display()
+  const verifications = [
+    ...Array.from({ length: green }, (_, i) => ({ name: `green ${i}`, ok: true })),
+    { name: 'Check: npm test', ok: false },
+  ]
+
+  expect(show(verified('Session successful', true))).toEqual([])
+  expect(show(verified('Check: true', true, 'all fine'))).toEqual([])
+  expect(show({ type: 'attempt-finished', ticket: 2, attempt: 1, verifications, time: 0 })).toEqual(
+    lines,
   )
 })
 
@@ -352,38 +474,51 @@ test('a real session, reported through the engine, appears continuously without 
 
   const lines = text(events, { width: 80 }).split('\n')
   expect(lines.join('\n')).not.toContain('\x1b')
-  expect(lines.filter((l) => l.startsWith('  │') && l.length > 80)).toEqual([])
+  // Everything between the start of the attempt and its verifications is the transcript.
+  const transcript = lines.slice(
+    lines.indexOf('  ▶ Running') + 1,
+    lines.indexOf('  ✔ 5 verifications green'),
+  )
+  expect(transcript.filter((l) => l.length > 80)).toEqual([])
   const from = (start: string, n: number) => {
     const i = lines.indexOf(start)
     return lines.slice(i, i + n)
   }
-  expect(from('━━ #2 taken', 3)).toEqual([
+  expect(from('━━ #2 taken', 4)).toEqual([
     '━━ #2 taken',
     '  ▶ Running',
-    '  │ ⏺ Write /tmp/echter-run/fizzbuzz.mjs',
+    '',
+    '⏺ Write /tmp/echter-run/fizzbuzz.mjs',
   ])
-  expect(from('  │ ⏺ Edit /tmp/echter-run/fizzbuzz.mjs', 5)).toEqual([
-    '  │ ⏺ Edit /tmp/echter-run/fizzbuzz.mjs',
-    '  │   ⎿ 1 line added, 1 removed',
-    '  │        1   export const fizzbuzz = (n) =>',
-    "  │        2 -   (n % 3 ? '' : 'Fizz') + (n % 5 ? '' : 'Buzz') || String(n);",
-    "  │        2 +   (n % 3 ? '' : 'Fizz') + (n % 5 ? '' : 'Buzz') + (n % 7 ? '' : '",
+  expect(from('⏺ Edit /tmp/echter-run/fizzbuzz.mjs', 5)).toEqual([
+    '⏺ Edit /tmp/echter-run/fizzbuzz.mjs',
+    '  ⎿ 1 line added, 1 removed',
+    '       1   export const fizzbuzz = (n) =>',
+    "       2 -   (n % 3 ? '' : 'Fizz') + (n % 5 ? '' : 'Buzz') || String(n);",
+    "       2 +   (n % 3 ? '' : 'Fizz') + (n % 5 ? '' : 'Buzz') + (n % 7 ? '' : 'Bazz",
   ])
-  expect(from('  │ ⏺ Read /tmp/echter-run/fizzbuzz.mjs', 2)[1]).toMatch(
-    /^ {2}│ {3}⎿ 1 export const fizzbuzz.*…$/,
-  )
-  expect(from('  │ Fertig. Tests grün (1 pass, 0 fail), Commit `2598225`.', 9)).toEqual([
-    '  │ Fertig. Tests grün (1 pass, 0 fail), Commit `2598225`.',
-    "  │ - `fizzbuzz.mjs:2` → `+ (n % 7 ? '' : 'Bazz')` angehängt",
-    '  │ - `fizzbuzz.test.mjs` → Asserts für 7, 21, 35, 105 ergänzt',
-    '  │ - Commit ohne Claude-Trailer',
-    expect.stringMatching(/^ {2}│ Übersprungen: nix\. .*…$/),
-    '  ✔ Session successful',
-    '  ✔ HEAD on ticket/2',
-    '  ✔ new commit since fork point',
-    '  ✔ working tree clean',
+  expect(
+    from('⏺ Bash node --test 2>&1 | tail -12 && git add fizzbuzz.mjs fizzbuzz.test.mjs &&…', 6),
+  ).toEqual([
+    '⏺ Bash node --test 2>&1 | tail -12 && git add fizzbuzz.mjs fizzbuzz.test.mjs &&…',
+    '  ⎿ ✔ fizzbuzz (0.280584ms)',
+    '    ℹ tests 1',
+    '    ℹ suites 0',
+    '    … +7 lines',
+    '',
   ])
-  expect(lines).toContain('  ✔ Check: true')
+  expect(from('⏺ Fertig. Tests grün (1 pass, 0 fail), Commit `2598225`.', 9)).toEqual([
+    '⏺ Fertig. Tests grün (1 pass, 0 fail), Commit `2598225`.',
+    '',
+    "  - `fizzbuzz.mjs:2` → `+ (n % 7 ? '' : 'Bazz')` angehängt",
+    '  - `fizzbuzz.test.mjs` → Asserts für 7, 21, 35, 105 ergänzt',
+    '  - Commit ohne Claude-Trailer',
+    '',
+    expect.stringMatching(/^ {2}Übersprungen: nix\. .*…$/),
+    // Session, HEAD, commit, clean tree and the check.
+    '  ✔ 5 verifications green',
+    expect.stringMatching(/^ {2}↑ spec\/1 pushed: /),
+  ])
   expect(lines.find((l) => l.startsWith('✔ #2 done · commit '))).toBeDefined()
 })
 
@@ -398,14 +533,19 @@ test('with colour: + green, - red, code with syntax colours, errors red', () => 
           structuredPatch: [{ oldStart: 1, newStart: 1, lines: ['-let a = 1', '+const a = 2'] }],
         },
       }),
-      result('broken', { is_error: true }),
+      result('broken\nfor\ngood\nreasons', { is_error: true }),
     ],
     { color: true },
   ).split('\n')
-  const [, minus, plus, error] = lines
-  expect(minus).toBe('  │     \x1b[31m   1 -\x1b[0m \x1b[2mlet a = 1\x1b[0m')
-  expect(plus?.startsWith('  │     \x1b[32m   1 +\x1b[0m ')).toBe(true)
+  const [, minus, plus, ...error] = lines
+  expect(minus).toBe('    \x1b[31m   1 -\x1b[0m \x1b[2mlet a = 1\x1b[0m')
+  expect(plus?.startsWith('    \x1b[32m   1 +\x1b[0m ')).toBe(true)
   // Syntax colours: the keyword is coloured.
   expect(plus).toContain('mconst\x1b[')
-  expect(error).toBe('  │   \x1b[31m⎿ broken\x1b[0m')
+  expect(error).toEqual([
+    '  \x1b[31m⎿ broken\x1b[0m',
+    '  \x1b[31m  for\x1b[0m',
+    '  \x1b[31m  good\x1b[0m',
+    '  \x1b[31m  … +1 line\x1b[0m',
+  ])
 })
