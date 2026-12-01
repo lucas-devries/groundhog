@@ -6,6 +6,7 @@ All notable changes to groundhog. The format follows [Keep a Changelog](https://
 
 ### Changed
 
+- **Header of the board.** It shows the version, the spec with its place in the batch, the target branch and the finish, then a progress bar, the count of done tickets and the minutes the run has taken. It is bold instead of faint. In a narrow window the bar goes before the count and the time. The time changes only when the board redraws; the first line of the continuous output stays as it was.
 - **Empty lines in the transcript.** One comes before every text, tool call and finished subagent; the calls of a subagent stay compact. The agent's text starts with `⏺` and keeps its indentation and paragraph breaks. Transcript lines no longer start with a `│` bar.
 - **Red check output in the transcript.** Below its line, a red check shows the last 8 lines of its output that are not empty, and counts the ones before them. Green verifications no longer take a line each: after the attempt, one line says how many were green.
 - **Tool results on separate lines.** The transcript shows the first 3 lines of a tool result that are not empty, below each other, and counts the rest (`… +N lines`). A failed result is red on all of them.

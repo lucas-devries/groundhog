@@ -25,6 +25,17 @@ export interface Position {
   total: number
 }
 
+/** How a header names groundhog: with its version, where the run knows it. */
+export function programName({ groundhog }: Record<string, string>): string {
+  return groundhog ? `groundhog ${groundhog}` : 'groundhog'
+}
+
+/** How a header names a spec; in a batch of more than one with the place of its run. */
+export function specPlace(spec: number, position?: Position): string {
+  const place = position && position.total > 1 ? ` (${position.index}/${position.total})` : ''
+  return `Spec #${spec}${place}`
+}
+
 /**
  * Writes to `out`, a terminal, file or pipe, until a write fails: a dropped ssh connection or a
  * closed pipe stops the output and nothing else. Without a listener, the 'error' event of the
@@ -116,13 +127,10 @@ export function display(options: DisplayOptions = {}): (e: Event) => string[] {
           return diff(t, width - 2, s).map((l) => `  ${l}`)
         })
       case 'run-started': {
-        const version = e.versions.groundhog ? ` ${e.versions.groundhog}` : ''
         const finish = FINISH[e.choice.finish]
-        const { position } = options
-        const place = position && position.total > 1 ? ` (${position.index}/${position.total})` : ''
         return [
           s.dim(
-            `groundhog${version} · Spec #${e.spec}${place} · target branch ${e.choice.targetBranch} · finish ${finish}`,
+            `${programName(e.versions)} · ${specPlace(e.spec, options.position)} · target branch ${e.choice.targetBranch} · finish ${finish}`,
           ),
         ]
       }

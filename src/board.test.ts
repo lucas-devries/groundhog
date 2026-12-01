@@ -1,15 +1,19 @@
 import { EventEmitter } from 'node:events'
 import { readFileSync } from 'node:fs'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { board, showBoard } from './board.ts'
+import { MINUTE, manualClock } from './clock.ts'
 import type { Event } from './run-state.ts'
 import { frontierState, type Ticket } from './tracker.ts'
 
+/** The time of every screen, unless a test is about the time; `started` is at the same time. */
+const NOW = 0
+
 /** The board's screen after a sequence of events, without colours. */
-function screen(events: Event[], width = 60, height = 14): string[] {
+function screen(events: Event[], width = 60, height = 14, now = NOW): string[] {
   const b = board()
   for (const e of events) b.report(e)
-  return b.screen(width, height)
+  return b.screen(width, height, now)
 }
 
 const ticket = (number: number, part: Partial<Ticket> = {}): Ticket => ({
@@ -58,6 +62,108 @@ const rule = '─'.repeat(60)
 const row = (left: string, state: string, width = 60) =>
   `  ${left.padEnd(width - 4 - state.length)}${state}`
 
+test('the header names the run, with a progress bar, the done tickets and the elapsed minutes', () => {
+  const b = board()
+  b.report({
+    ...started,
+    spec: 57,
+    versions: { groundhog: '0.2.0' },
+    time: 5 * MINUTE,
+  })
+  b.report(graph(ticket(58, { open: false }), ticket(59), ticket(60), ticket(61)))
+  // 14 minutes and 59 seconds after the start: only whole minutes count.
+  expect(b.screen(72, 14, 20 * MINUTE - 1000)[0]).toBe(
+    'groundhog 0.2.0  Spec #57 · main → PR      ███░░░░░░░░░  1/4 done · 14m',
+  )
+})
+
+/** The header of a board after `events`, at the time `now`. */
+const header = (events: Event[], now = NOW, width = 72) =>
+  screen(events, width, 14, now)[0] as string
+
+test('the elapsed time in the header grows with the time of the screen, until the run is finished', () => {
+  const run = [started, graph(ticket(27))]
+  expect(header(run, MINUTE - 1)).toMatch(/ · 0m$/)
+  expect(header(run, MINUTE)).toMatch(/ · 1m$/)
+  expect(header(run, 75 * MINUTE)).toMatch(/ · 75m$/)
+  // The board of a finished batch stays on the screen; the run took no longer for that.
+  const end: Event = {
+    type: 'run-finished',
+    finish: { type: 'none' },
+    summary: '',
+    time: 3 * MINUTE,
+  }
+  expect(header([...run, end], 75 * MINUTE)).toMatch(/ · 3m$/)
+})
+
+test('in a batch at 72 columns the header keeps the place, the bar and the time', () => {
+  const b = board({ position: { index: 1, total: 3 } })
+  b.report({ ...started, spec: 57, versions: { groundhog: '0.2.0' } })
+  b.report(numbered(4, [1]))
+  expect(b.screen(72, 14, 14 * MINUTE)[0]).toBe(
+    'groundhog 0.2.0  Spec #57 (1/3) · main → PR ███░░░░░░░░░  1/4 done · 14m',
+  )
+})
+
+test.each([
+  { closed: 0, bar: '░░░░░░░░░░░░' },
+  { closed: 2, bar: '████████░░░░' },
+  { closed: 3, bar: '████████████' },
+])('the bar of the header shows $closed of 3 tickets done as $bar', ({ closed, bar }) => {
+  expect(header([started, numbered(3, [1, 2, 3].slice(0, closed))])).toContain(
+    `${bar}  ${closed}/3 done`,
+  )
+})
+
+// The left part takes 37 cells ("Spec #25 (1/2)": 43), the bar with the count 27, the count 13.
+test.each([
+  {
+    what: 'the margin on the right goes first',
+    width: 65,
+    shown: 'groundhog 1.2.3  Spec #25 · main → PR ░░░░░░░░░░░░  0/0 done · 0m',
+  },
+  {
+    what: 'then the bar',
+    width: 64,
+    shown: `groundhog 1.2.3  Spec #25 · main → PR${' '.repeat(13)}0/0 done · 0m`,
+  },
+  {
+    what: 'then the end of the left part',
+    width: 40,
+    shown: 'groundhog 1.2.3  Spec #25… 0/0 done · 0m',
+  },
+  { what: 'then the count itself', width: 12, shown: ' 0/0 done ·…' },
+])('in a narrow window $what', ({ width, shown }) => {
+  expect(header([started], NOW, width)).toBe(shown)
+})
+
+// At 51 cells, 37 are left for the left part: 27 for "groundhog 1.2.3  Spec #5 · ", then four
+// characters of 2 cells and the "…". The fifth character does not fit into the cell that is left.
+test.each(['漢', '🎉'])('the header is cut to the width in cells: target branch of %s', (c) => {
+  const choice = { targetBranch: c.repeat(20), finish: 'pr' } as const
+  expect(header([{ ...started, spec: 5, choice }], NOW, 51)).toBe(
+    `groundhog 1.2.3  Spec #5 · ${c.repeat(4)}… 0/0 done · 0m`,
+  )
+})
+
+test('before the first run the header is empty', () => {
+  expect(header([])).toBe('')
+})
+
+test('the header of a planned run counts its done tickets before the run reads them', () => {
+  const planned = numbered(4, [1])
+  const tickets = planned.type === 'task-graph' ? planned.tickets : []
+  const b = board({ position: { index: 1, total: 2 } }, [
+    { spec: 25, tickets },
+    { spec: 31, tickets: [] },
+  ])
+  // The next run is handed over before its first event: the header still shows the run before.
+  b.report(started)
+  b.next({ position: { index: 2, total: 2 } })
+  expect(b.screen(72, 14, NOW)[0]).toContain('Spec #25 (1/2)')
+  expect(b.screen(72, 14, NOW)[0]).toContain('███░░░░░░░░░  1/4 done')
+})
+
 test('before the first ticket: header and the task-graph with the state from the tracker', () => {
   expect(
     screen([
@@ -76,7 +182,7 @@ test('before the first ticket: header and the task-graph with the state from the
       ),
     ]),
   ).toEqual([
-    'groundhog 1.2.3 · Spec #25 · target branch main · finish PR',
+    'groundhog 1.2.3  Spec #25 · main → PR         1/5 done · 0m',
     '',
     row('✔ #26', 'done'),
     row('· #27', 'waiting'),
@@ -227,7 +333,7 @@ test('a long text line is truncated, and its empty line scrolls like any other l
   b.report(started)
   for (const text of ['one', 'two', 'x'.repeat(100)]) b.report(assistant(27, text))
   /** The transcript of a window with room for three of its lines. */
-  const shown = () => b.screen(40, 8).slice(3, 6)
+  const shown = () => b.screen(40, 8, NOW).slice(3, 6)
 
   expect(shown()).toEqual(['⏺ two', '', `⏺ ${'x'.repeat(37)}…`])
   b.input(KEY.up)
@@ -317,7 +423,7 @@ test('more tickets than half the window: done tickets are left out first, in tra
   // Half of 14 lines: header, blank and five lines of task-graph.
   const s = screen([started, numbered(7, [1, 3, 4])])
   expect(s.slice(0, 8)).toEqual([
-    'groundhog 1.2.3 · Spec #25 · target branch main · finish PR',
+    'groundhog 1.2.3  Spec #25 · main → PR         3/7 done · 0m',
     '',
     row('· #2', 'waiting'),
     row('· #5', 'waiting'),
@@ -430,7 +536,7 @@ test('overlong lines are truncated, the transcript shows its end, the screen alw
   const b = board()
   for (const e of run) b.report(e)
 
-  const s = b.screen(40, 10)
+  const s = b.screen(40, 10, NOW)
   expect(s).toHaveLength(10)
   expect(s.every((l) => l.length <= 40)).toBe(true)
   expect(s.slice(4, 9)).toEqual([
@@ -442,7 +548,7 @@ test('overlong lines are truncated, the transcript shows its end, the screen alw
   ])
 
   // A smaller window: nothing overflows, not even the task-graph.
-  expect(b.screen(18, 3)).toEqual(['groundhog 1.2.3 ·…', '─'.repeat(18), '#27'])
+  expect(b.screen(18, 3, NOW)).toEqual(['gro… 0/1 done · 0m', '─'.repeat(18), '#27'])
 })
 
 // The call's prefix takes 22 cells; each of these characters takes 2.
@@ -469,7 +575,7 @@ test('the board holds the last 10,000 transcript lines and drops older ones', ()
   b.report({ type: 'verification', ticket: 27, name: 'Check: npm test', ok: false, time: 0 })
 
   // A window taller than the limit shows everything the board holds.
-  const s = b.screen(60, 10_010)
+  const s = b.screen(60, 10_010, NOW)
   expect(s).toContain(subagentLine('line 3'))
   expect(s).not.toContain(subagentLine('line 2'))
   expect(s.filter((l) => l.startsWith('  ')).length).toBe(10_000)
@@ -498,7 +604,7 @@ function scrollable(count = 20) {
     for (let i = 0; i < more; i++) b.report(subagentCall(27, `line ${++n}`))
   }
   say(count)
-  const view = (height = 10) => b.screen(60, height)
+  const view = (height = 10) => b.screen(60, height, NOW)
   /** Numbers of the transcript lines on the screen. */
   const shown = (height = 10) =>
     view(height)
@@ -646,8 +752,8 @@ test('dropping old lines at the limit while scrolled up keeps the visible text w
 test('with colours, truncation is ANSI-safe', () => {
   const b = board({ color: true })
   b.report(started)
-  const [header] = b.screen(12, 3)
-  expect(header).toBe('\x1b[2mgroundhog 1…\x1b[0m')
+  const [header] = b.screen(12, 3, NOW)
+  expect(header).toBe('\x1b[1m 0/0 done ·…\x1b[0m')
 })
 
 test('with colours, a cut between double-width characters keeps every colour sequence', () => {
@@ -655,7 +761,7 @@ test('with colours, a cut between double-width characters keeps every colour seq
   b.report(started)
   b.report(graph(ticket(27, { title: '漢字漢字' })))
   // Five cells are left for the title: two characters and the "…".
-  expect(b.screen(25, 14)[2]).toBe('  \x1b[2m·\x1b[0m #27  漢字…  \x1b[2mwaiting\x1b[0m')
+  expect(b.screen(25, 14, NOW)[2]).toBe('  \x1b[2m·\x1b[0m #27  漢字…  \x1b[2mwaiting\x1b[0m')
 })
 
 test.each([
@@ -664,7 +770,7 @@ test.each([
 ])('in a batch of $total the board header shows "$spec"', ({ total, spec }) => {
   const b = board({ position: { index: Math.min(2, total), total } })
   b.report(started)
-  expect(b.screen(80, 14)[0]).toContain(spec)
+  expect(b.screen(80, 14, NOW)[0]).toContain(spec)
 })
 
 test('in a batch one board shows every spec with its tickets and keeps them from run to run', () => {
@@ -685,8 +791,8 @@ test('in a batch one board shows every spec with its tickets and keeps them from
     { type: 'attempt-started', ticket: 27, attempt: 1, of: 3, time: 0 },
   ] as Event[])
     b.report(e)
-  expect(b.screen(80, 20).slice(0, 12)).toEqual([
-    'groundhog 1.2.3 · Spec #25 (1/2) · target branch main · finish PR',
+  expect(b.screen(80, 20, NOW).slice(0, 12)).toEqual([
+    'groundhog 1.2.3  Spec #25 (1/2) · main → PR         ░░░░░░░░░░░░  0/2 done · 0m',
     '',
     'Spec #25',
     row('▶ #27', 'running', 80),
@@ -709,8 +815,8 @@ test('in a batch one board shows every spec with its tickets and keeps them from
     { type: 'attempt-started', ticket: 32, attempt: 1, of: 3, time: 0 },
   ] as Event[])
     b.report(e)
-  expect(b.screen(80, 20).slice(0, 14)).toEqual([
-    'groundhog 1.2.3 · Spec #31 (2/2) · target branch main · finish PR',
+  expect(b.screen(80, 20, NOW).slice(0, 14)).toEqual([
+    'groundhog 1.2.3  Spec #31 (2/2) · main → PR         ░░░░░░░░░░░░  0/2 done · 0m',
     '',
     'Spec #25',
     row('✔ #27', 'done', 80),
@@ -736,8 +842,8 @@ test('in a batch, the heading of every spec stays when done tickets are left out
   b.report(started)
   b.report(graph(done(26), done(27), done(28), ticket(29)))
   // Half of 14 is 7: header and blank line, two headings, three tickets with the summing line.
-  expect(b.screen(60, 14).slice(0, 8)).toEqual([
-    'groundhog 1.2.3 · Spec #25 · target branch main · finish PR',
+  expect(b.screen(60, 14, NOW).slice(0, 8)).toEqual([
+    'groundhog 1.2.3  Spec #25 · main → PR         3/4 done · 0m',
     '',
     'Spec #25',
     row('✔ #26', 'done'),
@@ -815,14 +921,16 @@ function terminal(isTTY = true) {
     pause: () => stdin.push('pause'),
   })
   let interrupts = 0
+  const clock = manualClock(NOW)
   const show = (logDir?: string) =>
     showBoard(
       out as unknown as NodeJS.WriteStream,
       input as unknown as NodeJS.ReadStream,
       () => interrupts++,
       board({ color: true, logDir }),
+      clock,
     )
-  return { out, input, written, stdin, show, interrupts: () => interrupts }
+  return { out, input, written, stdin, clock, show, interrupts: () => interrupts }
 }
 
 test('in the terminal: alternate screen, redrawn on event and resize, closing lines on the normal screen', () => {
@@ -854,12 +962,30 @@ test('in the terminal: alternate screen, redrawn on event and resize, closing li
   expect(written.at(-1)).toBe('Summary: /repo/.git/groundhog/runs/x/summary.md\n')
 })
 
+test('in the terminal: no timer, the elapsed time changes only when the board draws again', () => {
+  const { out, written, clock, show } = terminal()
+  out.columns = 72
+  show().report(started)
+  expect(written.at(-1)).toContain(' · 0m')
+  const drawn = written.length
+
+  vi.useFakeTimers()
+  clock.advance(5 * MINUTE)
+  vi.advanceTimersByTime(5 * MINUTE)
+  expect(vi.getTimerCount()).toBe(0)
+  vi.useRealTimers()
+  expect(written).toHaveLength(drawn)
+
+  out.emit('resize')
+  expect(written.at(-1)).toContain(' · 5m')
+})
+
 test('in the terminal: each line is cleared before it is written, so the last column stays', () => {
   const { out, written, show } = terminal()
   out.rows = 3
   show().report(started)
   // Nothing is erased behind the last character of a full line, nor behind the last line.
-  const head = '\x1b[2mgroundhog 1.2.3 · Spec #25 · …\x1b[0m'
+  const head = '\x1b[1mgroundhog 1.2.3… 0/0 done · 0m\x1b[0m'
   const line = `\x1b[2m${'─'.repeat(30)}\x1b[0m`
   expect(written.at(-1)).toBe(`\x1b[H\x1b[K${head}\n\x1b[K${line}\n\x1b[K`)
 })
@@ -959,7 +1085,7 @@ test('the footer names the outcome of the batch by its exit code', () => {
     const b = board()
     b.report(started)
     b.end([], code)
-    expect(b.screen(60, 14).at(-1)).toBe(`${outcome} · q to quit`)
+    expect(b.screen(60, 14, NOW).at(-1)).toBe(`${outcome} · q to quit`)
   }
 })
 
@@ -1047,5 +1173,10 @@ test('a warning before the first run belongs to no spec of the batch', () => {
   // The log warns before it passes on the event it could not write.
   b.report({ type: 'warning', text: 'Log incomplete', time: 0 })
   b.report(started)
-  expect(b.screen(60, 14).slice(2, 6)).toEqual(['Spec #25', 'Spec #31', '⚠ Log incomplete', rule])
+  expect(b.screen(60, 14, NOW).slice(2, 6)).toEqual([
+    'Spec #25',
+    'Spec #31',
+    '⚠ Log incomplete',
+    rule,
+  ])
 })

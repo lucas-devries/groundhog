@@ -1,5 +1,15 @@
 import stringWidth from 'fast-string-width'
-import { type DisplayOptions, display, guardedWriter, style, timeOfDay } from './display.ts'
+import { FINISH } from './choice.ts'
+import { type Clock, MINUTE, systemClock } from './clock.ts'
+import {
+  type DisplayOptions,
+  display,
+  guardedWriter,
+  programName,
+  specPlace,
+  style,
+  timeOfDay,
+} from './display.ts'
 import {
   type Event,
   fold,
@@ -22,8 +32,14 @@ const TRANSCRIPT_MAX = 10_000
 
 const CTRL_C = 0x03
 
+/** Cells of the progress bar in the header. */
+const BAR = 12
+
+/** Cells that stay empty right of the header. */
+const HEADER_MARGIN = 1
+
 /** Cells left of the mark and right of the state in a task-graph line. */
-const MARGIN = 2
+const GRAPH_MARGIN = 2
 
 /** Cells that stay empty at least between a title and its state in a task-graph line. */
 const GAP = 2
@@ -56,7 +72,9 @@ export function board(options: BoardOptions = {}, plan: Section[] = []) {
   const s = style(options.color ?? false)
   // Untruncated; truncation happens only when drawing, to the width the window has right now.
   let lines = display({ ...options, width: Number.POSITIVE_INFINITY })
-  let header = ''
+  /** The place of the next run in its batch, and that of the run the header shows. */
+  let nextPosition = options.position
+  let shownPosition = nextPosition
   /** The state per spec, in the order of the batch; outside a batch only the spec of the run. */
   const runs = new Map(plan.map((p) => [p.spec, newRunState(p.tickets)]))
   const batch = runs.size > 1
@@ -94,7 +112,7 @@ export function board(options: BoardOptions = {}, plan: Section[] = []) {
     if (current) fold(runOf(current), e)
     switch (e.type) {
       case 'run-started':
-        header = added[0] ?? ''
+        shownPosition = nextPosition
         if (batch) append([s.bold(`━━ Spec #${e.spec}`)])
         break
       case 'attempt-started':
@@ -190,9 +208,9 @@ export function board(options: BoardOptions = {}, plan: Section[] = []) {
     /** Mark and number, the title, the state right-aligned; the title gives way to the state. */
     const line = (t: GraphTicket) => {
       const { paint, mark, label } = touchedState(touched.get(t.number), s) ?? before(t, s)
-      const left = `${' '.repeat(MARGIN)}${paint(mark)} ${`#${t.number}`.padEnd(numberWidth)}  `
+      const left = `${' '.repeat(GRAPH_MARGIN)}${paint(mark)} ${`#${t.number}`.padEnd(numberWidth)}  `
       // Right of the state stays the margin the mark has on the left; a narrow window takes it.
-      const free = width - MARGIN - stringWidth(left) - stringWidth(label)
+      const free = width - GRAPH_MARGIN - stringWidth(left) - stringWidth(label)
       const title = truncate(t.title ?? '', free - GAP)
       const space = Math.max(title ? GAP : 0, free - stringWidth(title))
       return `${left}${title}${' '.repeat(space)}${paint(label)}`
@@ -208,11 +226,33 @@ export function board(options: BoardOptions = {}, plan: Section[] = []) {
     return { graph, staying: staying + headings }
   }
 
-  /** Exactly `height` lines, none wider than `width`. */
-  const screen = (width: number, height: number): string[] => {
+  /**
+   * The run on the left, its progress and elapsed time on the right; empty before the first run.
+   * The time of a finished run stands still. In a narrow window the margin on the right goes first,
+   * then the bar, then the end of the left part.
+   */
+  const header = (width: number, now: number) => {
+    const run = runs.get(current)
+    if (!run?.started) return ''
+    const { spec, choice, versions, time } = run.started
+    const target = `${choice.targetBranch} → ${FINISH[choice.finish]}`
+    const left = `${programName(versions)}  ${specPlace(spec, shownPosition)} · ${target}`
+    const filled = Math.round((run.progress / 100) * BAR)
+    const bar = `${'█'.repeat(filled)}${'░'.repeat(BAR - filled)}`
+    const minutes = Math.floor(((run.finished?.time ?? now) - time) / MINUTE)
+    const count = `${run.closed}/${run.graph.length} done · ${minutes}m`
+    const full = `${bar}  ${count}`
+    const right = stringWidth(left) + 1 + stringWidth(full) > width ? count : full
+    const shown = truncate(left, width - 1 - stringWidth(right))
+    const space = width - HEADER_MARGIN - stringWidth(shown) - stringWidth(right)
+    return s.bold(`${shown}${' '.repeat(Math.max(1, space))}${right}`)
+  }
+
+  /** Exactly `height` lines, none wider than `width`, as they stand at the time `now`. */
+  const screen = (width: number, height: number, now: number): string[] => {
     const rule = s.dim('─'.repeat(width))
     const half = Math.floor(height / 2)
-    const head = [header, '']
+    const head = [header(width, now), '']
     const { graph, staying } = taskGraph(half - head.length - warnings.length, width)
     // Warnings give way to the cap; only tickets that must stay may exceed it.
     const limit = staying ? Math.max(half, head.length + graph.length) : half
@@ -250,6 +290,7 @@ export function board(options: BoardOptions = {}, plan: Section[] = []) {
   /** Hands the board the options of the next run of the batch, before its first event. */
   const next = (run: Omit<BoardOptions, 'color'>) => {
     lines = display({ ...options, ...run, width: Number.POSITIVE_INFINITY })
+    nextPosition = run.position
   }
 
   return { report, input, screen, next, end }
@@ -357,6 +398,7 @@ export function showBoard(
   input: NodeJS.ReadStream,
   interrupt: () => void,
   b: ReturnType<typeof board>,
+  clock: Pick<Clock, 'now'> = systemClock,
 ) {
   let active = true
   /** The closing lines of every run so far, for the normal screen. */
@@ -370,7 +412,7 @@ export function showBoard(
     if (waiting) close()
   })
   const draw = () => {
-    const lines = b.screen(out.columns || 100, out.rows || 30)
+    const lines = b.screen(out.columns || 100, out.rows || 30, clock.now())
     // Each line is cleared before it is written: a clear behind a full line would erase its last
     // column. The screen fills the window, so nothing stays below it.
     if (active) write(`\x1b[H\x1b[K${lines.join('\n\x1b[K')}`)
