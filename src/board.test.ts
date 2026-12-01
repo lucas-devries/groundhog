@@ -54,6 +54,9 @@ const subagentCall = (ticket: number, command: string): Event => ({
 })
 const subagentLine = (command: string) => `  ↳ Subagent · ⏺ Bash ${command}`
 const rule = '─'.repeat(60)
+/** A task-graph line without a title: mark and number left, the state right-aligned. */
+const row = (left: string, state: string, width = 60) =>
+  `  ${left.padEnd(width - 4 - state.length)}${state}`
 
 test('before the first ticket: header and the task-graph with the state from the tracker', () => {
   expect(
@@ -75,11 +78,11 @@ test('before the first ticket: header and the task-graph with the state from the
   ).toEqual([
     'groundhog 1.2.3 · Spec #25 · target branch main · finish PR',
     '',
-    '  #26 ✔ done',
-    '  #27 · waiting',
-    '  #28 ○ blocked by #27',
-    '  #29 – ready-for-human, not touched',
-    '  #30 – not released',
+    row('✔ #26', 'done'),
+    row('· #27', 'waiting'),
+    row('○ #28', 'blocked by #27'),
+    row('– #29', 'ready-for-human, not touched'),
+    row('– #30', 'not released'),
     rule,
     '',
     '',
@@ -113,8 +116,8 @@ test('a ticket goes through its states; the transcripts of every session stay in
   })
 
   let s = state({ type: 'ticket-taken', ticket: 27, time: 0 }, attempt(1), assistant(27, 'one'))
-  expect(s[2]).toBe('  #27 ▶ running')
-  expect(s[3]).toBe('  #28 · waiting')
+  expect(s[2]).toBe(row('▶ #27', 'running'))
+  expect(s[3]).toBe(row('· #28', 'waiting'))
   expect(s.slice(5, 9)).toEqual(['━━ #27', '', '⏺ one', ''])
   expect(s.at(-1)).toBe('#27')
 
@@ -122,7 +125,7 @@ test('a ticket goes through its states; the transcripts of every session stay in
     verification('Session successful', true),
     verification('new commit since fork point', false),
   )
-  expect(s[2]).toBe('  #27 ↻ Attempt 1 of 3 failed')
+  expect(s[2]).toBe(row('↻ #27', 'attempt 1/3 failed'))
   expect(s.slice(7, 11)).toEqual([
     '⏺ one',
     '  ✔ Session successful',
@@ -132,7 +135,7 @@ test('a ticket goes through its states; the transcripts of every session stay in
 
   // The next attempt follows below the previous one.
   s = state(attempt(2), assistant(27, 'two', 2))
-  expect(s[2]).toBe('  #27 ▶ running · Attempt 2 of 3')
+  expect(s[2]).toBe(row('▶ #27', 'attempt 2/3'))
   expect(s.slice(10, 14)).toEqual(['━━ #27 · Attempt 2 of 3', '', '⏺ two', ''])
   expect(s.at(-1)).toBe('#27 · Attempt 2 of 3')
 
@@ -148,9 +151,9 @@ test('a ticket goes through its states; the transcripts of every session stay in
   })
   const reset = new Date(2026, 10, 25, 3, 10).getTime()
   s = state({ type: 'pause', ticket: 27, reset, time: reset - 60_000 })
-  expect(s[2]).toBe('  #27 ⏸ Pause at usage limit until 03:10')
+  expect(s[2]).toBe(row('⏸ #27', 'paused at usage limit until 03:10'))
   s = state(assistant(27, 'three', 3))
-  expect(s[2]).toBe('  #27 ▶ running · Attempt 2 of 3')
+  expect(s[2]).toBe(row('▶ #27', 'attempt 2/3'))
   expect(s.slice(5, 14)).toEqual([
     '  ✔ Session successful',
     '  ✘ new commit since fork point',
@@ -167,7 +170,7 @@ test('a ticket goes through its states; the transcripts of every session stay in
     { type: 'ticket-done', ticket: 27, commit: 'abc1234def', attempts: 2, time: 0 },
     graph(ticket(27, { open: false }), ticket(28)),
   )
-  expect(s[2]).toBe('  #27 ✔ done in attempt 2')
+  expect(s[2]).toBe(row('✔ #27', 'done in attempt 2'))
 })
 
 test('a ticket that failed for good shows its reason and blocks its dependents', () => {
@@ -182,8 +185,8 @@ test('a ticket that failed for good shows its reason and blocks its dependents',
     ),
   ])
   expect(s.slice(2, 4)).toEqual([
-    '  #27 ✘ ready-for-human · Check: npm test',
-    '  #28 ○ blocked by #27',
+    row('✘ #27', 'ready-for-human · Check: npm test'),
+    row('○ #28', 'blocked by #27'),
   ])
 })
 
@@ -283,10 +286,10 @@ test('more tickets than half the window: done tickets are left out first, in tra
   expect(s.slice(0, 8)).toEqual([
     'groundhog 1.2.3 · Spec #25 · target branch main · finish PR',
     '',
-    '  #2 · waiting',
-    '  #5 · waiting',
-    '  #6 · waiting',
-    '  #7 · waiting',
+    row('· #2', 'waiting'),
+    row('· #5', 'waiting'),
+    row('· #6', 'waiting'),
+    row('· #7', 'waiting'),
     '  … 3 more tickets',
     rule,
   ])
@@ -296,17 +299,17 @@ test('more tickets than half the window: done tickets are left out first, in tra
 test('only as many done tickets are left out as needed; tickets that just fit all stay', () => {
   // Half of 15 lines is seven: header, blank and five lines of task-graph.
   expect(graphLines(screen([started, numbered(5, [1, 2])], 60, 15))).toEqual([
-    '  #1 ✔ done',
-    '  #2 ✔ done',
-    '  #3 · waiting',
-    '  #4 · waiting',
-    '  #5 · waiting',
+    row('✔ #1', 'done'),
+    row('✔ #2', 'done'),
+    row('· #3', 'waiting'),
+    row('· #4', 'waiting'),
+    row('· #5', 'waiting'),
   ])
   expect(graphLines(screen([started, numbered(6, [1, 2, 3])], 60, 15))).toEqual([
-    '  #1 ✔ done',
-    '  #4 · waiting',
-    '  #5 · waiting',
-    '  #6 · waiting',
+    row('✔ #1', 'done'),
+    row('· #4', 'waiting'),
+    row('· #5', 'waiting'),
+    row('· #6', 'waiting'),
     '  … 2 more tickets',
   ])
 })
@@ -334,13 +337,17 @@ test('running, paused and failed tickets are never left out', () => {
     attempt(9),
   ]
   const kept = [
-    '  #6 ✘ ready-for-human · Check: npm test',
-    '  #7 ⏸ Pause at usage limit until 03:10',
-    '  #8 ↻ Attempt 1 of 3 failed',
-    '  #9 ▶ running',
+    row('✘ #6', 'ready-for-human · Check: npm test'),
+    row('⏸ #7', 'paused at usage limit until 03:10'),
+    row('↻ #8', 'attempt 1/3 failed'),
+    row('▶ #9', 'running'),
   ]
   // The ticket done in this run goes before the waiting ones.
-  expect(graphLines(screen(run, 60, 16))).toEqual(['  #1 · waiting', ...kept, '  … 4 more tickets'])
+  expect(graphLines(screen(run, 60, 16))).toEqual([
+    row('· #1', 'waiting'),
+    ...kept,
+    '  … 4 more tickets',
+  ])
   // Even where half the window is not enough for them.
   const s = screen(run, 60, 10)
   expect(graphLines(s)).toEqual([...kept, '  … 5 more tickets'])
@@ -351,8 +358,8 @@ test('warnings and the summary line count towards half the window', () => {
   const warning = (n: number): Event => ({ type: 'warning', text: `warning ${n}`, time: 0 })
   const s = screen([started, numbered(8), warning(1)], 60, 12)
   expect(s.slice(2, 7)).toEqual([
-    '  #1 · waiting',
-    '  #2 · waiting',
+    row('· #1', 'waiting'),
+    row('· #2', 'waiting'),
     '  … 6 more tickets',
     '⚠ warning 1',
     rule,
@@ -637,8 +644,8 @@ test('with colours, a cut between double-width characters keeps every colour seq
   const b = board({ color: true })
   b.report(started)
   b.report(graph(ticket(27, { title: '漢字漢字' })))
-  // One cell is left before the "…": too few for the next character.
-  expect(b.screen(22, 14)[2]).toBe('  #27 \x1b[2m· waiting\x1b[0m · 漢…')
+  // Five cells are left for the title: two characters and the "…".
+  expect(b.screen(25, 14)[2]).toBe('  \x1b[2m·\x1b[0m #27  漢字…  \x1b[2mwaiting\x1b[0m')
 })
 
 test.each([
@@ -672,11 +679,11 @@ test('in a batch one board shows every spec with its tickets and keeps them from
     'groundhog 1.2.3 · Spec #25 (1/2) · target branch main · finish PR',
     '',
     'Spec #25',
-    '  #27 ▶ running',
-    '  #28 · waiting',
+    row('▶ #27', 'running', 80),
+    row('· #28', 'waiting', 80),
     'Spec #31',
-    '  #32 · waiting',
-    '  #33 ○ blocked by #32',
+    row('· #32', 'waiting', 80),
+    row('○ #33', 'blocked by #32', 80),
     '─'.repeat(80),
     '━━ Spec #25',
     '━━ #27',
@@ -696,11 +703,11 @@ test('in a batch one board shows every spec with its tickets and keeps them from
     'groundhog 1.2.3 · Spec #31 (2/2) · target branch main · finish PR',
     '',
     'Spec #25',
-    '  #27 ✔ done',
-    '  #28 · waiting',
+    row('✔ #27', 'done', 80),
+    row('· #28', 'waiting', 80),
     'Spec #31',
-    '  #32 ▶ running',
-    '  #33 ○ blocked by #32',
+    row('▶ #32', 'running', 80),
+    row('○ #33', 'blocked by #32', 80),
     '─'.repeat(80),
     '━━ Spec #25',
     '━━ #27',
@@ -723,11 +730,62 @@ test('in a batch, the heading of every spec stays when done tickets are left out
     'groundhog 1.2.3 · Spec #25 · target branch main · finish PR',
     '',
     'Spec #25',
-    '  #26 ✔ done',
-    '  #29 · waiting',
+    row('✔ #26', 'done'),
+    row('· #29', 'waiting'),
     'Spec #31',
     '  … 2 more tickets',
     rule,
+  ])
+})
+
+test('the task-graph stands in columns, the state right-aligned to the window width', () => {
+  const run: Event[] = [
+    started,
+    graph(
+      ticket(58, { open: false, title: 'Add theme type' }),
+      ticket(59, { title: 'Persist theme in local storage' }),
+      ticket(60, { title: 'Toggle in settings page', blockers: [{ number: 59, open: true }] }),
+    ),
+    { type: 'attempt-started', ticket: 59, attempt: 2, of: 3, time: 0 },
+  ]
+  expect(screen(run, 72).slice(2, 5)).toEqual([
+    '  ✔ #58  Add theme type                                           done',
+    '  ▶ #59  Persist theme in local storage                    attempt 2/3',
+    '  ○ #60  Toggle in settings page                        blocked by #59',
+  ])
+})
+
+// 40 cells: 9 for mark and number, 7 for the state, 2 before and 2 after it leave 20 for the title.
+test.each([
+  { what: 'a title that just fits', title: 'x'.repeat(20), shown: `${'x'.repeat(20)}  ` },
+  { what: 'a long title', title: 'x'.repeat(21), shown: `${'x'.repeat(19)}…  ` },
+  {
+    what: 'double-width characters that fit',
+    title: '漢'.repeat(10),
+    shown: `${'漢'.repeat(10)}  `,
+  },
+  { what: 'double-width characters', title: '漢'.repeat(11), shown: `${'漢'.repeat(9)}…   ` },
+  { what: 'emoji', title: '🎉'.repeat(11), shown: `${'🎉'.repeat(9)}…   ` },
+])('in the task-graph the title gives way to the state: $what', ({ title, shown }) => {
+  const s = screen([started, graph(ticket(27, { title }))], 40)
+  expect(s[2]).toBe(`  · #27  ${shown}waiting`)
+})
+
+test('a window too narrow for any title still shows the state, then cuts it', () => {
+  const run = [started, graph(ticket(27, { title: 'Board' }))]
+  // The margin right of the state goes first.
+  expect(screen(run, 16)[2]).toBe('  · #27  waiting')
+  expect(screen(run, 14)[2]).toBe('  · #27  wait…')
+})
+
+test('numbers of different length leave the titles in one column', () => {
+  const run = [
+    started,
+    graph(ticket(9, { title: 'GitHub adapter' }), ticket(10, { title: 'Board' })),
+  ]
+  expect(screen(run, 40).slice(2, 4)).toEqual([
+    '  · #9   GitHub adapter        waiting',
+    '  · #10  Board                 waiting',
   ])
 })
 
@@ -925,18 +983,6 @@ test('in the terminal: a failing setup stays readable on the normal screen after
   expect(normal).toContain('Setup: npm ci')
   expect(normal).toContain('│ E404')
   expect(normal).toContain('# Summary')
-})
-
-test('a ticket with a title shows it after its state, so the board says what is being worked on', () => {
-  const b = board()
-  b.report(started)
-  b.report(graph(ticket(27, { title: 'GitHub adapter' }), ticket(28, { title: 'Board' })))
-  b.report({ type: 'ticket-taken', ticket: 27, time: 0 })
-  b.report({ type: 'attempt-started', ticket: 27, attempt: 1, of: 3, time: 0 })
-  expect(b.screen(60, 14).slice(2, 4)).toEqual([
-    '  #27 ▶ running · GitHub adapter',
-    '  #28 · waiting · Board',
-  ])
 })
 
 test('a warning before the first run belongs to no spec of the batch', () => {

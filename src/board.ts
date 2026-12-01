@@ -22,6 +22,12 @@ const TRANSCRIPT_MAX = 10_000
 
 const CTRL_C = 0x03
 
+/** Cells left of the mark and right of the state in a task-graph line. */
+const MARGIN = 2
+
+/** Cells that stay empty at least between a title and its state in a task-graph line. */
+const GAP = 2
+
 /** Keys that leave the board once the batch is over: q, Q and a lone Esc; Ctrl+C as well. */
 const QUIT = new Set(['q', 'Q', '\x1b'])
 
@@ -162,7 +168,7 @@ export function board(options: BoardOptions = {}, plan: Section[] = []) {
    * out first. Running, paused and failed tickets always stay, even beyond `max`, and so does the
    * heading of every spec in a batch.
    */
-  const taskGraph = (max: number) => {
+  const taskGraph = (max: number, width: number) => {
     const [mustStay, open, finished] = [0, 1, 2]
     /** What the runs say about a ticket; the others show the tracker. */
     const touched = new Map([...runs.values()].flatMap((run) => [...run.tickets]))
@@ -180,9 +186,17 @@ export function board(options: BoardOptions = {}, plan: Section[] = []) {
     // One line less than `room` for the line that sums up the others.
     const slots = tickets.length > room ? Math.max(staying, room - 1) : room
     const shown = new Set(tickets.toSorted((a, b) => rank(a) - rank(b)).slice(0, slots))
+    /** As wide as the longest number of all tickets, so that the titles start in one column. */
+    const numberWidth = Math.max(0, ...tickets.map((t) => `#${t.number}`.length))
+    /** Mark and number, the title, the state right-aligned; the title gives way to the state. */
     const line = (t: GraphTicket) => {
-      const state = touchedLabel(touched.get(t.number), s) ?? before(t, s)
-      return `  #${t.number} ${state}${t.title ? ` · ${t.title}` : ''}`
+      const { paint, mark, label } = touchedState(touched.get(t.number), s) ?? before(t, s)
+      const left = `${' '.repeat(MARGIN)}${paint(mark)} ${`#${t.number}`.padEnd(numberWidth)}  `
+      // Right of the state stays the margin the mark has on the left; a narrow window takes it.
+      const free = width - MARGIN - stringWidth(left) - stringWidth(label)
+      const title = truncate(t.title ?? '', free - GAP)
+      const space = Math.max(title ? GAP : 0, free - stringWidth(title))
+      return `${left}${title}${' '.repeat(space)}${paint(label)}`
     }
     const graph = batch
       ? [...runs].flatMap(([spec, run]) => [
@@ -200,7 +214,7 @@ export function board(options: BoardOptions = {}, plan: Section[] = []) {
     const rule = s.dim('─'.repeat(width))
     const half = Math.floor(height / 2)
     const head = [header, '']
-    const { graph, staying } = taskGraph(half - head.length - warnings.length)
+    const { graph, staying } = taskGraph(half - head.length - warnings.length, width)
     // Warnings give way to the cap; only tickets that must stay may exceed it.
     const limit = staying ? Math.max(half, head.length + graph.length) : half
     const top = [...[...head, ...graph, ...warnings].slice(0, limit), rule].slice(
@@ -247,42 +261,57 @@ function attemptSuffix({ attempt, of }: TicketState): string {
   return attempt > 1 ? ` · Attempt ${attempt} of ${of}` : ''
 }
 
+/** How a task-graph line shows a state: mark on the left, label on the right, both in its colour. */
+interface StateView {
+  paint: (text: string) => string
+  mark: string
+  label: string
+}
+
 /** State of a ticket its run is working or has worked on. */
-function touchedLabel(t: TicketState | undefined, s: ReturnType<typeof style>): string | undefined {
+function touchedState(
+  t: TicketState | undefined,
+  s: ReturnType<typeof style>,
+): StateView | undefined {
   switch (t?.status) {
     case undefined:
       return undefined
-    case 'running':
-      return s.cyan(`▶ running${attemptSuffix(t)}`)
+    case 'running': {
+      const label = t.attempt > 1 ? `attempt ${t.attempt}/${t.of}` : 'running'
+      return { paint: s.cyan, mark: '▶', label }
+    }
     case 'attempt-failed':
-      return s.yellow(`↻ Attempt ${t.attempt} of ${t.of} failed`)
+      return { paint: s.yellow, mark: '↻', label: `attempt ${t.attempt}/${t.of} failed` }
     case 'paused': {
       const { reset, time } = t.pause as NonNullable<TicketState['pause']>
-      return s.yellow(`⏸ Pause at usage limit until ${timeOfDay(reset, time)}`)
+      const label = `paused at usage limit until ${timeOfDay(reset, time)}`
+      return { paint: s.yellow, mark: '⏸', label }
     }
-    case 'done':
-      return s.green(t.attempt > 1 ? `✔ done in attempt ${t.attempt}` : '✔ done')
+    case 'done': {
+      const label = t.attempt > 1 ? `done in attempt ${t.attempt}` : 'done'
+      return { paint: s.green, mark: '✔', label }
+    }
     case 'failed':
-      return s.red(`✘ ready-for-human · ${t.verification}`)
+      return { paint: s.red, mark: '✘', label: `ready-for-human · ${t.verification}` }
   }
 }
 
 /** State of a ticket this run has not touched (yet), as the engine reports it. */
-function before(t: GraphTicket, s: ReturnType<typeof style>): string {
+function before(t: GraphTicket, s: ReturnType<typeof style>): StateView {
   switch (t.state) {
     case 'closed':
-      return s.green('✔ done')
+      return { paint: s.green, mark: '✔', label: 'done' }
     case 'ready-for-human':
-      return s.dim('– ready-for-human, not touched')
+      return { paint: s.dim, mark: '–', label: 'ready-for-human, not touched' }
     case 'not released':
-      return s.dim('– not released')
+      return { paint: s.dim, mark: '–', label: 'not released' }
     case 'blocked': {
       const blockers = t.blockers.filter((b) => b.open).map((b) => `#${b.number}`)
-      return s.dim(`○ blocked by ${blockers.join(', ')}`)
+      return { paint: s.dim, mark: '○', label: `blocked by ${blockers.join(', ')}` }
     }
     case 'taken':
     case 'workable':
-      return s.dim('· waiting')
+      return { paint: s.dim, mark: '·', label: 'waiting' }
   }
 }
 
