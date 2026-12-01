@@ -21,6 +21,9 @@ import {
 
 export type BoardOptions = Omit<DisplayOptions, 'width'>
 
+/** A transcript line; a separator is padded to the width of the window when drawn. */
+type Line = string | { separator: string }
+
 /** A spec of a batch with its tickets as the tracker showed them before its run. */
 export interface Section {
   spec: number
@@ -41,8 +44,14 @@ const HEADER_MARGIN = 1
 /** Cells left of the mark and right of the state in a task-graph line. */
 const GRAPH_MARGIN = 2
 
-/** Cells that stay empty at least between a title and its state in a task-graph line. */
+/** Cells that stay empty at least between a left and a right part: title and state, footer. */
 const GAP = 2
+
+/**
+ * What the footer says about the keys during the batch: those that scroll and abort, or, where
+ * they do not all fit, the one that aborts.
+ */
+const KEYS = ['↑↓ PgUp/PgDn scroll · ^C abort', '^C abort']
 
 /** Keys that leave the board once the batch is over: q, Q and a lone Esc; Ctrl+C as well. */
 const QUIT = new Set(['q', 'Q', '\x1b'])
@@ -86,17 +95,20 @@ export function board(options: BoardOptions = {}, plan: Section[] = []) {
     return run
   }
   const warnings: string[] = []
-  const transcript: string[] = []
+  const transcript: Line[] = []
   /** Transcript line at the top while scrolled up; `undefined` follows the live end. */
   let anchor: number | undefined
   /** Lines appended since the transcript was scrolled up. */
   let unseen = 0
   /** Height of the transcript as `screen` drew it last. */
   let room = 0
-  let footer = ''
+  /** The ticket the current run took last, which the footer shows. */
+  let taken: number | undefined
+  /** How the batch ended; set once it is over. */
+  let outcome: string | undefined
   /** The lines of a failing `setup`; the closing lines repeat them. */
   let setupLines: string[] = []
-  const append = (added: string[]) => {
+  const append = (added: Line[]) => {
     transcript.push(...added)
     const dropped = transcript.splice(0, transcript.length - TRANSCRIPT_MAX).length
     if (anchor === undefined) return
@@ -113,12 +125,18 @@ export function board(options: BoardOptions = {}, plan: Section[] = []) {
     switch (e.type) {
       case 'run-started':
         shownPosition = nextPosition
+        taken = undefined
         if (batch) append([s.bold(`━━ Spec #${e.spec}`)])
         break
-      case 'attempt-started':
-        footer = `#${e.ticket}${attemptSuffix(runOf(current).tickets.get(e.ticket) as TicketState)}`
-        append([s.bold(`━━ ${footer}`)])
+      case 'ticket-taken':
+        taken = e.ticket
         break
+      case 'attempt-started': {
+        const title = runOf(current).graph.find((t) => t.number === e.ticket)?.title
+        const name = [`#${e.ticket}`, title].filter(Boolean).join(' ')
+        append(['', { separator: `━━ ${name} · attempt ${e.attempt}/${e.of} ` }])
+        break
+      }
       case 'session-output':
       case 'verification':
       case 'attempt-finished':
@@ -239,13 +257,46 @@ export function board(options: BoardOptions = {}, plan: Section[] = []) {
     const left = `${programName(versions)}  ${specPlace(spec, shownPosition)} · ${target}`
     const filled = Math.round((run.progress / 100) * BAR)
     const bar = `${'█'.repeat(filled)}${'░'.repeat(BAR - filled)}`
-    const minutes = Math.floor(((run.finished?.time ?? now) - time) / MINUTE)
-    const count = `${run.closed}/${run.graph.length} done · ${minutes}m`
+    const elapsed = minutes(time, run.finished?.time ?? now)
+    const count = `${run.closed}/${run.graph.length} done · ${elapsed}`
     const full = `${bar}  ${count}`
     const right = stringWidth(left) + 1 + stringWidth(full) > width ? count : full
     const shown = truncate(left, width - 1 - stringWidth(right))
     const space = width - HEADER_MARGIN - stringWidth(shown) - stringWidth(right)
     return s.bold(`${shown}${' '.repeat(Math.max(1, space))}${right}`)
+  }
+
+  /** A transcript line as it is drawn in a window of `width` cells. */
+  const drawn = (line: Line, width: number) => {
+    if (typeof line === 'string') return line
+    const fill = Math.max(0, width - stringWidth(line.separator))
+    return s.bold(`${line.separator}${'━'.repeat(fill)}`)
+  }
+
+  /**
+   * The ticket, its attempt from the second on, and its minutes; they stop with the end of the
+   * ticket or of its run.
+   */
+  const ticketStatus = (now: number) => {
+    const run = runs.get(current)
+    const t = run?.tickets.get(taken as number)
+    if (!t) return ''
+    const attempt = t.attempt > 1 ? ` · attempt ${t.attempt} of ${t.of}` : ''
+    return `#${taken}${attempt} · ${minutes(t.start, t.end ?? run?.finished?.time ?? now)}`
+  }
+
+  /**
+   * The current ticket, after the batch its outcome, and the hint while scrolled up; during the
+   * batch the keys right-aligned, as far as they fit beside that.
+   */
+  const footer = (width: number, now: number) => {
+    const hint =
+      anchor === undefined ? '' : `↓ ${unseen} new line${unseen === 1 ? '' : 's'} · End to follow`
+    const left = [outcome ?? ticketStatus(now), hint].filter(Boolean).join(' · ')
+    if (outcome) return left
+    const free = width - stringWidth(left)
+    const keys = KEYS.find((k) => free - stringWidth(k) >= (left ? GAP : 0))
+    return keys ? `${left}${' '.repeat(free - stringWidth(keys))}${keys}` : left
   }
 
   /** Exactly `height` lines, none wider than `width`, as they stand at the time `now`. */
@@ -262,12 +313,9 @@ export function board(options: BoardOptions = {}, plan: Section[] = []) {
     )
     room = Math.max(0, height - 2 - top.length)
     const from = anchor ?? liveTop()
-    const middle = transcript.slice(from, from + room)
+    const middle = transcript.slice(from, from + room).map((l) => drawn(l, width))
     while (middle.length < room) middle.push('')
-    const hint =
-      anchor === undefined ? '' : `↓ ${unseen} new line${unseen === 1 ? '' : 's'} · End to follow`
-    const bottom = [footer, hint].filter(Boolean).join(' · ')
-    return [...top, ...middle, rule, bottom].map((l) => truncate(l, width))
+    return [...top, ...middle, rule, footer(width, now)].map((l) => truncate(l, width))
   }
 
   /**
@@ -276,7 +324,7 @@ export function board(options: BoardOptions = {}, plan: Section[] = []) {
    */
   const end = (overview: string[], exitCode: number) => {
     if (overview.length) append(['', ...overview])
-    const outcome =
+    const ended =
       exitCode === 0
         ? s.green('✔ Finished')
         : exitCode === 2
@@ -284,7 +332,7 @@ export function board(options: BoardOptions = {}, plan: Section[] = []) {
           : exitCode === 130
             ? s.yellow('■ Aborted')
             : s.red('✘ Halted')
-    footer = `${outcome} · q to quit`
+    outcome = `${ended} · q to quit`
   }
 
   /** Hands the board the options of the next run of the batch, before its first event. */
@@ -296,9 +344,9 @@ export function board(options: BoardOptions = {}, plan: Section[] = []) {
   return { report, input, screen, next, end }
 }
 
-/** ` · Attempt n of m` from the second attempt on; the first is just running. */
-function attemptSuffix({ attempt, of }: TicketState): string {
-  return attempt > 1 ? ` · Attempt ${attempt} of ${of}` : ''
+/** The whole minutes between two times, as the board shows them. */
+function minutes(from: number, to: number): string {
+  return `${Math.floor((to - from) / MINUTE)}m`
 }
 
 /** How a task-graph line shows a state: mark on the left, label on the right, both in its colour. */

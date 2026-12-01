@@ -6,6 +6,8 @@ All notable changes to groundhog. The format follows [Keep a Changelog](https://
 
 ### Changed
 
+- **Attempt separator on the board.** Each attempt starts after an empty line with a bold line across the window that names the ticket, its title and the attempt.
+- **Footer of the board.** It shows the ticket, the attempt from the second on and the whole minutes since the ticket was taken, and on the right the keys that scroll and abort. Where both do not fit, only `^C abort` stays, or no key at all.
 - **Header of the board.** It shows the version, the spec with its place in the batch, the target branch and the finish, then a progress bar, the count of done tickets and the minutes the run has taken. It is bold instead of faint. In a narrow window the bar goes before the count and the time. The time changes only when the board redraws; the first line of the continuous output stays as it was.
 - **Empty lines in the transcript.** One comes before every text, tool call and finished subagent; the calls of a subagent stay compact. The agent's text starts with `⏺` and keeps its indentation and paragraph breaks. Transcript lines no longer start with a `│` bar.
 - **Red check output in the transcript.** Below its line, a red check shows the last 8 lines of its output that are not empty, and counts the ones before them. Green verifications no longer take a line each: after the attempt, one line says how many were green.

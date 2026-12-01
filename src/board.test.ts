@@ -58,6 +58,11 @@ const subagentCall = (ticket: number, command: string): Event => ({
 })
 const subagentLine = (command: string) => `  ↳ Subagent · ⏺ Bash ${command}`
 const rule = '─'.repeat(60)
+/** The separator of an attempt at `width` cells, padded to the full width. */
+const separator = (text: string, width = 60) => `━━ ${text} `.padEnd(width, '━')
+const KEYS = '↑↓ PgUp/PgDn scroll · ^C abort'
+/** The footer: `left`, and the keys right-aligned. */
+const footer = (left = '', width = 60) => `${left.padEnd(width - KEYS.length)}${KEYS}`
 /** A task-graph line without a title: mark and number left, the state right-aligned. */
 const row = (left: string, state: string, width = 60) =>
   `  ${left.padEnd(width - 4 - state.length)}${state}`
@@ -195,7 +200,7 @@ test('before the first ticket: header and the task-graph with the state from the
     '',
     '',
     rule,
-    '',
+    footer(),
   ])
 })
 
@@ -224,8 +229,8 @@ test('a ticket goes through its states; the transcripts of every session stay in
   let s = state({ type: 'ticket-taken', ticket: 27, time: 0 }, attempt(1), assistant(27, 'one'))
   expect(s[2]).toBe(row('▶ #27', 'running'))
   expect(s[3]).toBe(row('· #28', 'waiting'))
-  expect(s.slice(5, 9)).toEqual(['━━ #27', '', '⏺ one', ''])
-  expect(s.at(-1)).toBe('#27')
+  expect(s.slice(5, 9)).toEqual(['', separator('#27 · attempt 1/3'), '', '⏺ one'])
+  expect(s.at(-1)).toBe(footer('#27 · 0m'))
 
   s = state(
     verification('Session successful', true),
@@ -242,7 +247,7 @@ test('a ticket goes through its states; the transcripts of every session stay in
     },
   )
   expect(s[2]).toBe(row('↻ #27', 'attempt 1/3 failed'))
-  expect(s.slice(7, 11)).toEqual([
+  expect(s.slice(8, 12)).toEqual([
     '⏺ one',
     '  ✘ new commit since fork point',
     '  ✔ 1 verification green',
@@ -252,8 +257,8 @@ test('a ticket goes through its states; the transcripts of every session stay in
   // The next attempt follows below the previous one.
   s = state(attempt(2), assistant(27, 'two', 2))
   expect(s[2]).toBe(row('▶ #27', 'attempt 2/3'))
-  expect(s.slice(10, 14)).toEqual(['━━ #27 · Attempt 2 of 3', '', '⏺ two', ''])
-  expect(s.at(-1)).toBe('#27 · Attempt 2 of 3')
+  expect(s.slice(10, 14)).toEqual(['', separator('#27 · attempt 2/3'), '', '⏺ two'])
+  expect(s.at(-1)).toBe(footer('#27 · attempt 2 of 3 · 0m'))
 
   // Pause at the usage limit; the restart of the same attempt is a new session.
   state({
@@ -271,9 +276,9 @@ test('a ticket goes through its states; the transcripts of every session stay in
   s = state(assistant(27, 'three', 3))
   expect(s[2]).toBe(row('▶ #27', 'attempt 2/3'))
   expect(s.slice(5, 14)).toEqual([
-    '  ✘ new commit since fork point',
     '  ✔ 1 verification green',
-    '━━ #27 · Attempt 2 of 3',
+    '',
+    separator('#27 · attempt 2/3'),
     '',
     '⏺ two',
     '  ⛔ Block: Bash curl example.com',
@@ -306,6 +311,41 @@ test('a ticket that failed for good shows its reason and blocks its dependents',
   ])
 })
 
+test('each attempt starts below an empty line with a separator that names ticket, title and attempt', () => {
+  const s = screen(
+    [
+      started,
+      graph(ticket(59, { title: 'Old title' })),
+      graph(ticket(59, { title: 'Persist theme in local storage' })),
+      { type: 'attempt-started', ticket: 59, attempt: 2, of: 3, time: 0 },
+    ],
+    72,
+  )
+  expect(s.slice(4, 6)).toEqual([
+    '',
+    '━━ #59 Persist theme in local storage · attempt 2/3 ━━━━━━━━━━━━━━━━━━━━',
+  ])
+})
+
+test.each(['漢', '🎉'])('the separator is padded and cut in terminal cells: title of %s', (c) => {
+  const run: Event[] = [
+    started,
+    graph(ticket(27, { title: c.repeat(5) })),
+    { type: 'attempt-started', ticket: 27, attempt: 1, of: 3, time: 0 },
+  ]
+  // 7 cells before the title, 10 for the title, 15 behind it.
+  expect(screen(run, 40)[5]).toBe(`━━ #27 ${c.repeat(5)} · attempt 1/3 ${'━'.repeat(8)}`)
+  expect(screen(run, 16)[5]).toBe(`━━ #27 ${c.repeat(4)}…`)
+})
+
+test('a separator follows the width of the window, and has no gap for a missing title', () => {
+  const b = board()
+  b.report(started)
+  b.report({ type: 'attempt-started', ticket: 27, attempt: 1, of: 3, time: 0 })
+  for (const width of [40, 30])
+    expect(b.screen(width, 14, NOW)).toContain(separator('#27 · attempt 1/3', width))
+})
+
 test('empty lines set apart the transcript, also right below the separator of an attempt', () => {
   const s = screen(
     [
@@ -319,12 +359,12 @@ test('empty lines set apart the transcript, also right below the separator of an
     14,
   )
   expect(s.slice(4, 10)).toEqual([
-    '━━ #27',
+    '',
+    separator('#27 · attempt 1/3'),
     '',
     '⏺ Tests are green.',
     '    npm test',
     subagentLine('git diff'),
-    '',
   ])
 })
 
@@ -529,6 +569,7 @@ test('overlong lines are truncated, the transcript shows its end, the screen alw
   const run: Event[] = [
     started,
     graph(ticket(27)),
+    { type: 'ticket-taken', ticket: 27, time: 0 },
     { type: 'attempt-started', ticket: 27, attempt: 1, of: 3, time: 0 },
     ...lines,
     subagentCall(27, long),
@@ -548,7 +589,7 @@ test('overlong lines are truncated, the transcript shows its end, the screen alw
   ])
 
   // A smaller window: nothing overflows, not even the task-graph.
-  expect(b.screen(18, 3, NOW)).toEqual(['gro… 0/1 done · 0m', '─'.repeat(18), '#27'])
+  expect(b.screen(18, 3, NOW)).toEqual(['gro… 0/1 done · 0m', '─'.repeat(18), '#27 · 0m  ^C abort'])
 })
 
 // The call's prefix takes 22 cells; each of these characters takes 2.
@@ -578,7 +619,7 @@ test('the board holds the last 10,000 transcript lines and drops older ones', ()
   const s = b.screen(60, 10_010, NOW)
   expect(s).toContain(subagentLine('line 3'))
   expect(s).not.toContain(subagentLine('line 2'))
-  expect(s.filter((l) => l.startsWith('  ')).length).toBe(10_000)
+  expect(s.filter((l) => l.startsWith('  ↳') || l.startsWith('  ✘')).length).toBe(10_000)
 })
 
 /** Bytes as terminals send them. */
@@ -673,18 +714,21 @@ test('unknown bytes are ignored', () => {
 
 test('while scrolled up the view stays put and the footer counts the new lines', () => {
   const { b, say, view, shown } = scrollable()
-  b.report({ type: 'attempt-started', ticket: 27, attempt: 1, of: 3, time: 0 })
+  b.report({ type: 'ticket-taken', ticket: 27, time: 0 })
   say(1)
   view()
-  expect(view().at(-1)).toBe('#27')
+  expect(view().at(-1)).toBe(footer('#27 · 0m'))
   b.input(KEY.pageUp)
   const kept = shown()
-  expect(view().at(-1)).toBe('#27 · ↓ 0 new lines · End to follow')
+  // No room for all keys beside the hint: only the abort key stays.
+  const hint = (count: string) => `#27 · 0m · ↓ ${count} · End to follow`
+  expect(view().at(-1)).toBe(`${hint('0 new lines').padEnd(52)}^C abort`)
   say(1)
-  expect(view().at(-1)).toBe('#27 · ↓ 1 new line · End to follow')
+  expect(view().at(-1)).toContain(hint('1 new line'))
   say(6)
   expect(shown()).toEqual(kept)
-  expect(view().at(-1)).toBe('#27 · ↓ 7 new lines · End to follow')
+  expect(view().at(-1)).toContain(hint('7 new lines'))
+  expect(b.screen(80, 10, NOW).at(-1)).toBe(footer(hint('7 new lines'), 80))
 })
 
 test('reaching the end by scrolling or End follows the live end again', () => {
@@ -693,7 +737,7 @@ test('reaching the end by scrolling or End follows the live end again', () => {
     b.input(KEY.up + KEY.up)
     say(0)
     b.input(back)
-    expect(view().at(-1)).toBe('')
+    expect(view().at(-1)).toBe(footer())
   }
   // Counting starts again with the next scroll.
   b.input(KEY.up)
@@ -702,13 +746,13 @@ test('reaching the end by scrolling or End follows the live end again', () => {
   say(1)
   expect(shown()).toEqual([20, 21, 22, 23])
   b.input(KEY.up)
-  expect(view().at(-1)).toBe('↓ 0 new lines · End to follow')
+  expect(view().at(-1)).toBe(`${'↓ 0 new lines · End to follow'.padEnd(52)}^C abort`)
 })
 
 test('a transcript that fits the window has nothing to scroll', () => {
   const { b, say, view, shown } = scrollable(3)
   b.input(KEY.up + KEY.pageUp + KEY.home)
-  expect(view().at(-1)).toBe('')
+  expect(view().at(-1)).toBe(footer())
   say(2)
   expect(shown()).toEqual([2, 3, 4, 5])
 })
@@ -719,7 +763,7 @@ test('scrolling up in a window grown to fit the whole transcript follows the liv
     b.input(KEY.up)
     view(30)
     b.input(key)
-    expect(view(30).at(-1)).toBe('')
+    expect(view(30).at(-1)).toBe(footer())
   }
 })
 
@@ -802,8 +846,8 @@ test('in a batch one board shows every spec with its tickets and keeps them from
     row('○ #33', 'blocked by #32', 80),
     '─'.repeat(80),
     '━━ Spec #25',
-    '━━ #27',
     '',
+    separator('#27 · attempt 1/3', 80),
   ])
 
   b.next({ position: { index: 2, total: 2 } })
@@ -815,7 +859,7 @@ test('in a batch one board shows every spec with its tickets and keeps them from
     { type: 'attempt-started', ticket: 32, attempt: 1, of: 3, time: 0 },
   ] as Event[])
     b.report(e)
-  expect(b.screen(80, 20, NOW).slice(0, 14)).toEqual([
+  expect(b.screen(80, 22, NOW).slice(0, 16)).toEqual([
     'groundhog 1.2.3  Spec #31 (2/2) · main → PR         ░░░░░░░░░░░░  0/2 done · 0m',
     '',
     'Spec #25',
@@ -826,10 +870,12 @@ test('in a batch one board shows every spec with its tickets and keeps them from
     row('○ #33', 'blocked by #32', 80),
     '─'.repeat(80),
     '━━ Spec #25',
-    '━━ #27',
+    '',
+    separator('#27 · attempt 1/3', 80),
     '✔ #27 done · commit abc',
     '━━ Spec #31',
-    '━━ #32',
+    '',
+    separator('#32 · attempt 1/3', 80),
   ])
 })
 
@@ -903,6 +949,59 @@ test('numbers of different length leave the titles in one column', () => {
     '  · #9   GitHub adapter        waiting',
     '  · #10  Board                 waiting',
   ])
+})
+
+test('the footer shows the ticket, the attempt from the second on, its whole minutes and the keys', () => {
+  const b = board()
+  b.report({ ...started, spec: 57 })
+  /** The footer at 72 columns, `minutes` after the start of the run. */
+  const at = (minutes: number) => b.screen(72, 14, minutes * MINUTE).at(-1)
+  expect(at(0)).toBe(footer('', 72))
+  b.report({ type: 'ticket-taken', ticket: 59, time: 2 * MINUTE })
+  expect(at(3 - 1 / 60)).toBe(footer('#59 · 0m', 72))
+  const attempt = (n: number, time: number): Event => ({
+    type: 'attempt-started',
+    ticket: 59,
+    attempt: n,
+    of: 3,
+    time,
+  })
+  b.report(attempt(1, 3 * MINUTE))
+  expect(at(3)).toBe(footer('#59 · 1m', 72))
+  b.report(attempt(2, 5 * MINUTE))
+  // The minutes count from when the ticket was taken, not from the start of the attempt.
+  expect(at(8)).toBe('#59 · attempt 2 of 3 · 6m                 ↑↓ PgUp/PgDn scroll · ^C abort')
+  // The time of a finished ticket stands still; the next ticket starts from zero.
+  b.report({ type: 'ticket-done', ticket: 59, commit: 'abc', attempts: 2, time: 9 * MINUTE })
+  expect(at(30)).toBe(footer('#59 · attempt 2 of 3 · 7m', 72))
+  b.report({ type: 'ticket-taken', ticket: 60, time: 30 * MINUTE })
+  expect(at(30)).toBe(footer('#60 · 0m', 72))
+})
+
+test('the minutes of an unfinished ticket stop with its run; the next run starts without it', () => {
+  const b = board()
+  b.report(started)
+  b.report({ type: 'ticket-taken', ticket: 27, time: 0 })
+  b.report({
+    type: 'run-finished',
+    finish: { type: 'skipped', reason: 'aborted' },
+    summary: '',
+    time: 3 * MINUTE,
+  })
+  expect(b.screen(60, 14, 9 * MINUTE).at(-1)).toBe(footer('#27 · 3m'))
+  b.report({ ...started, spec: 31 })
+  expect(b.screen(60, 14, 9 * MINUTE).at(-1)).toBe(footer())
+})
+
+// "#27 · 0m" takes 8 cells, all keys 30, the abort key 8; two cells stay between left and right.
+test.each([
+  { width: 40, shown: `#27 · 0m${' '.repeat(2)}${KEYS}` },
+  { width: 39, shown: `#27 · 0m${' '.repeat(23)}^C abort` },
+  { width: 18, shown: '#27 · 0m  ^C abort' },
+  { width: 17, shown: '#27 · 0m' },
+])('at $width columns the footer names the keys that fit', ({ width, shown }) => {
+  const s = screen([started, { type: 'ticket-taken', ticket: 27, time: 0 }], width)
+  expect(s.at(-1)).toBe(shown)
 })
 
 /** A fake terminal for `showBoard`: what it wrote, and what it did with stdin. */
@@ -987,7 +1086,7 @@ test('in the terminal: each line is cleared before it is written, so the last co
   // Nothing is erased behind the last character of a full line, nor behind the last line.
   const head = '\x1b[1mgroundhog 1.2.3… 0/0 done · 0m\x1b[0m'
   const line = `\x1b[2m${'─'.repeat(30)}\x1b[0m`
-  expect(written.at(-1)).toBe(`\x1b[H\x1b[K${head}\n\x1b[K${line}\n\x1b[K`)
+  expect(written.at(-1)).toBe(`\x1b[H\x1b[K${head}\n\x1b[K${line}\n\x1b[K${KEYS}`)
 })
 
 test.each([
@@ -1084,6 +1183,7 @@ test('the footer names the outcome of the batch by its exit code', () => {
   ] as const) {
     const b = board()
     b.report(started)
+    b.report({ type: 'ticket-taken', ticket: 27, time: 0 })
     b.end([], code)
     expect(b.screen(60, 14, NOW).at(-1)).toBe(`${outcome} · q to quit`)
   }
