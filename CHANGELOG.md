@@ -12,6 +12,10 @@ All notable changes to groundhog. The format follows [Keep a Changelog](https://
 - **The board stays after the batch.** The closing lines of every run and the overview of the batch come at the end of the transcript, and the footer names the outcome. Leave the board with `q`, Esc or Ctrl+C. The closing lines then appear on the normal screen as before. Between the specs of a batch, the board no longer closes and reopens.
 - **Herdr shows the end of a run.** The pane reports `idle` with the outcome (done, ready-for-human, halted, conflict or aborted) at the end of each run, which Herdr shows as Done. On a board, groundhog leaves the agent list only when you quit it. In hc, a halted run or a merge conflict now reports `error` instead of `done`.
 
+### Fixed
+
+- **Wide characters on the board.** The board measures lines in terminal cells, so a line with Chinese, Japanese or emoji is cut to the width of the window without cutting a character in half.
+
 ### Security
 
 - **The sandbox protects more of the shared `.git`.** A session can no longer write `.git/commondir`, `.git/info`, groundhog's log and lock in `.git`, or the parts of `.git` that belong to other worktrees of the clone.

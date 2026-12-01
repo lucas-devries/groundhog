@@ -405,6 +405,23 @@ test('overlong lines are truncated, the transcript shows its end, the screen alw
   expect(b.screen(18, 3)).toEqual(['groundhog 1.2.3 ·…', '─'.repeat(18), '#27'])
 })
 
+// The call's prefix takes 22 cells; each of these characters takes 2.
+test.each([
+  { what: 'double-width characters that fit', argument: '漢'.repeat(8), shown: '漢'.repeat(8) },
+  { what: 'double-width characters', argument: '漢'.repeat(9), shown: `${'漢'.repeat(7)}…` },
+  { what: 'emoji', argument: '🎉'.repeat(9), shown: `${'🎉'.repeat(7)}…` },
+  {
+    what: 'emoji of several code points',
+    argument: '👨‍👩‍👧'.repeat(9),
+    shown: `${'👨‍👩‍👧'.repeat(7)}…`,
+  },
+  { what: 'flags', argument: '🇩🇪'.repeat(9), shown: `${'🇩🇪'.repeat(7)}…` },
+  { what: 'emoji with a variation selector', argument: '❤️'.repeat(9), shown: `${'❤️'.repeat(7)}…` },
+])('a line is measured and cut in terminal cells: $what', ({ argument, shown }) => {
+  const s = screen([started, subagentCall(27, argument)], 38)
+  expect(s).toContain(subagentLine(shown))
+})
+
 test('the board holds the last 10,000 transcript lines and drops older ones', () => {
   const b = board()
   b.report(started)
@@ -614,6 +631,14 @@ test('with colours, truncation is ANSI-safe', () => {
   b.report(started)
   const [header] = b.screen(12, 3)
   expect(header).toBe('\x1b[2mgroundhog 1…\x1b[0m')
+})
+
+test('with colours, a cut between double-width characters keeps every colour sequence', () => {
+  const b = board({ color: true })
+  b.report(started)
+  b.report(graph(ticket(27, { title: '漢字漢字' })))
+  // One cell is left before the "…": too few for the next character.
+  expect(b.screen(22, 14)[2]).toBe('  #27 \x1b[2m· waiting\x1b[0m · 漢…')
 })
 
 test.each([

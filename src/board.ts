@@ -1,4 +1,4 @@
-import { stripVTControlCharacters } from 'node:util'
+import stringWidth from 'fast-string-width'
 import { type DisplayOptions, display, style, timeOfDay } from './display.ts'
 import {
   type Event,
@@ -286,22 +286,30 @@ function before(t: GraphTicket, s: ReturnType<typeof style>): string {
   }
 }
 
-/** Truncates to `width` visible characters without cutting a colour sequence. */
+const graphemeSegmenter = new Intl.Segmenter()
+
+/** Cuts a line to `width` terminal cells without cutting a character or a colour sequence. */
 function truncate(line: string, width: number): string {
   const l = line.replace(/[\r\n]+/g, ' ').replace(/\t/g, '  ')
-  if (stripVTControlCharacters(l).length <= width) return l
+  if (stringWidth(l) <= width) return l
   let rest = width - 1
   let out = ''
   // biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI colour sequences
   for (const part of l.split(/(\x1b\[[\d;]*m)/)) {
     if (part.startsWith('\x1b')) out += part
-    else if (rest < 0) continue
-    else if (part.length <= rest) {
-      out += part
-      rest -= part.length
-    } else {
-      out += `${part.slice(0, rest)}…`
-      rest = -1
+    else {
+      // By grapheme: a cut by code point would take a flag or a joined emoji apart.
+      for (const { segment } of graphemeSegmenter.segment(part)) {
+        if (rest < 0) break
+        const cells = stringWidth(segment)
+        if (cells <= rest) {
+          out += segment
+          rest -= cells
+        } else {
+          out += '…'
+          rest = -1
+        }
+      }
     }
   }
   return out
@@ -355,8 +363,8 @@ export function showBoard(
     for (const l of closing) out.write(`${l}\n`)
     waiting?.()
   }
-  // Alternate screen, cursor off, no line wrap: whatever is too wide despite truncation
-  // (double-width characters) the terminal cuts off instead of shifting the board.
+  // Alternate screen, cursor off, no line wrap: should the terminal draw a character wider than
+  // measured, it cuts the line off instead of shifting the board.
   out.write('\x1b[?1049h\x1b[?25l\x1b[?7l')
   out.on('resize', draw)
   process.once('exit', close)
