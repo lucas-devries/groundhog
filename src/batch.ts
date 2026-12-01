@@ -14,6 +14,36 @@ import { type Ready, start } from './start.ts'
 import { frontierState } from './tracker.ts'
 import { install, newerVersion, VERSION } from './update.ts'
 
+/** The groundhog as pixel art: one letter per pixel, two pixel rows per line of the terminal. */
+const PIXELS = [
+  '.BB.......BB.',
+  '.BBBBBBBBBBB.',
+  'BBBBBBBBBBBBB',
+  'BBBDBBBBBDBBB',
+  'BBDBDBBBDBDBB',
+  'BBBBLLDLLBBBB',
+  'BBBBLLLLLBBBB',
+  '.BBBBWLWBBBB.',
+  '.BBBBWLWBBBB.',
+  '..BBBBBBBBB..',
+]
+
+/** The 256-colour codes of the pixels: fur, eyes and nose, teeth, snout. Any other letter is empty. */
+const PALETTE: Record<string, number> = { B: 137, D: 235, W: 230, L: 180 }
+
+export const MASCOT = `\n${PIXELS.flatMap((top, row) => {
+  const bottom = PIXELS[row + 1]
+  if (row % 2 || !bottom) return []
+  const cells = [...top].map((letter, column) => {
+    const upper = PALETTE[letter]
+    const lower = PALETTE[bottom[column] ?? '']
+    if (upper && lower) return `\x1b[38;5;${upper};48;5;${lower}m▀\x1b[0m`
+    if (upper) return `\x1b[38;5;${upper}m▀\x1b[0m`
+    return lower ? `\x1b[38;5;${lower}m▄\x1b[0m` : ' '
+  })
+  return [` ${cells.join('')}`]
+}).join('\n')}\n\n`
+
 /** The effects of the process a batch runs in. Behind it: `process`, a fake in tests. */
 export interface ProcessAdapter {
   env: NodeJS.ProcessEnv
@@ -61,6 +91,7 @@ export async function runSpecs(
   const write = guardedWriter(io.stdout)
   io.stderr.on('error', () => {})
   const output = { output: io.stdout }
+  if (io.stdout.isTTY) write(MASCOT)
   p.intro(`groundhog ${VERSION}`, output)
   const herdr = herdrReporter({
     env: io.env,
