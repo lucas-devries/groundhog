@@ -6,6 +6,8 @@ All notable changes to groundhog. The format follows [Keep a Changelog](https://
 
 ### Changed
 
+- **A run halts on an unexpected error.** A failing `git` or `gh` step no longer crashes the run. It releases the ticket it had taken, skips the finish, and names the error on the screen, in the log and in the summary. Run the same command again to continue.
+- **`halted` in the batch overview.** A run with exit code `1` is now listed as `halted`; `aborted` is left for Ctrl+C.
 - **Attempt separator on the board.** Each attempt starts after an empty line with a bold line across the window that names the ticket, its title and the attempt.
 - **Footer of the board.** It shows the ticket, the attempt from the second on and the whole minutes since the ticket was taken, and on the right the keys that scroll and abort. Where both do not fit, only `^C abort` stays, or no key at all.
 - **Header of the board.** It shows the version, the spec with its place in the batch, the target branch and the finish, then a progress bar, the count of done tickets and the minutes the run has taken. It is bold instead of faint. In a narrow window the bar goes before the count and the time. The time changes only when the board redraws; the first line of the continuous output stays as it was.

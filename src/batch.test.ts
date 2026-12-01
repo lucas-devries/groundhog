@@ -35,7 +35,7 @@ test('after runs with exit code 0 the batch goes on, in order and with the posit
 
 test.each([
   { code: 2, result: 'ready-for-human' },
-  { code: 1, result: 'aborted' },
+  { code: 1, result: 'halted' },
   { code: 130, result: 'aborted' },
 ])('exit code $code stops the batch and is its exit code', async ({ code, result }) => {
   const { exitCode, overview, ran } = await batch(0, code)
@@ -166,6 +166,7 @@ test.each([
   { run: 'has a failed ticket', result: failed, code: 2 },
   { run: 'halts without credit', result: halted('credit'), code: 1 },
   { run: 'halts at a failing setup', result: halted('setup'), code: 1 },
+  { run: 'halts on an error', result: halted('error'), code: 1 },
   { run: 'is aborted', result: halted('aborted'), code: 130 },
 ])('a run that $run ends with exit code $code and releases the lock', async ({ result, code }) => {
   const { exitCode, release } = await runs([57], [() => result])
@@ -199,6 +200,14 @@ test('after a run that does not end with 0, no further spec starts', async () =>
   expect(exitCode).toBe(2)
   expect(driven.map((r) => r.spec)).toEqual([57])
   expect(output()).toContain('#57 ready-for-human\n#58 not started\n')
+})
+
+test('after a run halted on an error, the overview says halted and no further spec starts', async () => {
+  const { exitCode, driven, output } = await runs([57, 58], [() => halted('error')])
+
+  expect(exitCode).toBe(1)
+  expect(driven.map((r) => r.spec)).toEqual([57])
+  expect(output()).toContain('#57 halted\n#58 not started\n')
 })
 
 test('an abort too late for the engine still keeps the next spec from starting', async () => {

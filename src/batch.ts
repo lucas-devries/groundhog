@@ -149,6 +149,7 @@ export async function runBatch(
 function outcome(exitCode: number | undefined): string {
   if (exitCode === undefined) return 'not started'
   if (exitCode === 0) return 'green'
+  if (exitCode === 1) return 'halted'
   return exitCode === 2 ? 'ready-for-human' : 'aborted'
 }
 

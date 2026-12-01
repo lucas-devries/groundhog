@@ -3,7 +3,8 @@ import { FINISH } from './choice.ts'
 import type { RunState, TicketState } from './run-state.ts'
 
 /** The summary of a run as Markdown, from the state of the run alone. */
-export function summary({ started, finished, graph, integration, tickets }: RunState): string {
+export function summary(state: RunState): string {
+  const { started, finished, graph, integration, tickets, error } = state
   const head: string[] = []
   if (started) {
     head.push(`# Summary of spec #${started.spec}`, '', `- Start: ${pointInTime(started.time)}`)
@@ -20,7 +21,7 @@ export function summary({ started, finished, graph, integration, tickets }: RunS
             ? f.url
             : f.type === 'none'
               ? branch
-              : `nothing, because ${f.reason}`
+              : `nothing, because ${f.reason === 'error' ? 'of an error' : f.reason}`
     head.push(
       `- End: ${pointInTime(finished.time)}`,
       `- Duration: ${duration(finished.time - started.time)}`,
@@ -31,6 +32,14 @@ export function summary({ started, finished, graph, integration, tickets }: RunS
   if (started) {
     const versions = Object.entries(started.versions).map(([name, v]) => `${name} ${v}`)
     head.push(`- Versions: ${versions.join(', ') || '–'}`)
+  }
+  if (error !== undefined) {
+    // One line, as code: nothing in the message formats the comment or notifies anybody.
+    const line = error
+      .trim()
+      .replace(/\s*\n\s*/g, ' · ')
+      .replaceAll('`', "'")
+    head.push(`- Halted on an error: \`${line}\``)
   }
 
   const numbers = [...new Set([...graph.map((t) => t.number), ...tickets.keys()])].sort(

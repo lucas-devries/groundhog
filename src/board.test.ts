@@ -1465,6 +1465,24 @@ test('in the terminal: a failing setup stays readable on the normal screen after
   expect(normal).toContain('# Summary')
 })
 
+test('in the terminal: a halt on an error stays readable on the normal screen after the board closes', () => {
+  const { written, show } = terminal()
+  const board = show()
+
+  board.report({ type: 'run-halted', reason: 'error', message: 'push failed', time: 0 })
+  board.report({
+    type: 'run-finished',
+    finish: { type: 'skipped', reason: 'error' },
+    summary: '# Summary',
+    time: 0,
+  })
+  board.close()
+
+  const normal = written.join('').split('\x1b[?1049l').at(-1)
+  expect(normal).toContain('■ Run halted on an error')
+  expect(normal).toContain('│ push failed')
+})
+
 test('a warning before the first run belongs to no spec of the batch', () => {
   const b = board({}, [
     { spec: 25, tickets: [] },

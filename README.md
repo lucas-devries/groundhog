@@ -110,7 +110,7 @@ groundhog           # choose from the ready specs
 groundhog 57 58 61  # or name them, in the order they run
 ```
 
-Without an argument, groundhog offers every **ready spec**: an open issue with at least one ticket that is released for the agent and not claimed by someone else. All of them are preselected, oldest first. The specs form a **batch** and run one after another. Every start check runs before the first run, and the target branch and the finish apply to all of them. The batch stops at the first run that does not end with exit code `0`; the specs after it stay untouched. At the end, one line per spec shows `green`, `ready-for-human`, `aborted` or `not started`.
+Without an argument, groundhog offers every **ready spec**: an open issue with at least one ticket that is released for the agent and not claimed by someone else. All of them are preselected, oldest first. The specs form a **batch** and run one after another. Every start check runs before the first run, and the target branch and the finish apply to all of them. The batch stops at the first run that does not end with exit code `0`; the specs after it stay untouched. At the end, one line per spec shows `green`, `ready-for-human`, `halted` (exit code `1`), `aborted` (Ctrl+C) or `not started`.
 
 ## Configuration
 
@@ -165,6 +165,7 @@ Each run keeps a **log** under `.git/groundhog/runs/`, outside your working tree
 ## Stopping and resuming
 
 - **One Ctrl+C does nothing**, so a stray keypress can't cost you a night. Press it twice within 5 seconds to abort cleanly. groundhog then discards the ticket's work in the worktree, leaves the worktree on `spec/<n>`, deletes the ticket branch, removes your assignment and releases the lock.
+- **A run that hits an unexpected error halts**, for example when a `git` or `gh` call fails. It releases the ticket it had taken, skips the finish, and puts the error into the log and the summary. Worktree and integration branch stay. Run the same command again to continue.
 - **After a crash, just run the same command again.** The integration branch is pushed after every green ticket, so no finished ticket is lost. Whatever a crash left in the worktree is discarded.
 - **Usage limit:** hitting it doesn't use up an attempt. groundhog waits for the reset and starts the same attempt again.
 - **Time limits:** a session gets 60 minutes and the checks get 15. Running into a limit counts as a red attempt. All `setup` commands together get 15 minutes; running into that limit halts the run like a failing command.
@@ -181,7 +182,7 @@ groundhog --version  show the version
 groundhog --help     show help
 ```
 
-Exit codes: `0` everything green, `2` at least one ticket went to a human, `1` the start or the run was aborted, `130` aborted with Ctrl+C. For several specs, it's the exit code of the last run that ran.
+Exit codes: `0` everything green, `2` at least one ticket went to a human, `1` the start was aborted or the run halted (error, no credit, failing `setup`), `130` aborted with Ctrl+C. For several specs, it's the exit code of the last run that ran.
 
 ## Development
 

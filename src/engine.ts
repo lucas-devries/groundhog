@@ -61,8 +61,11 @@ export interface TicketResult {
 export interface RunResult {
   tickets: TicketResult[]
   finish: FinishResult
-  /** Set if the run halted early: no credit at the usage limit, a failing `setup`, or aborted. */
-  halted?: 'credit' | 'setup' | 'aborted'
+  /**
+   * Set if the run halted early: no credit at the usage limit, a failing `setup`, an unexpected
+   * error, or aborted.
+   */
+  halted?: 'credit' | 'setup' | 'error' | 'aborted'
 }
 
 /** For all `setup` commands together. */
@@ -84,17 +87,18 @@ export async function driveRun(input: RunInput): Promise<RunResult> {
   const filter = (text: string) => (input.token ? text.replaceAll(input.token, '***') : text)
   const integration = integrationBranch(spec)
   const result: Omit<RunResult, 'finish'> = { tickets: [] }
-  /** A failed comment only warns; the run goes on. */
-  const comment = async (issue: number, text: string) => {
+  const messageOf = (error: unknown) => filter((error as Error).message)
+  /** A step the run can do without: a failure only warns. */
+  const orWarn = async (what: string, step: () => Promise<void>) => {
     try {
-      await tracker.comment(issue, text)
+      await step()
     } catch (error) {
-      report({
-        type: 'warning',
-        text: `Comment on #${issue} failed: ${(error as Error).message}`,
-      })
+      report({ type: 'warning', text: `${what} failed: ${messageOf(error)}` })
     }
   }
+  /** A failed comment only warns; the run goes on. */
+  const comment = (issue: number, text: string) =>
+    orWarn(`Comment on #${issue}`, () => tracker.comment(issue, text))
   /** The end event of the run with its summary, which needs the end already in the state. */
   const finishedEvent = (finish: FinishResult) => {
     const event = { type: 'run-finished', finish, summary: '', time: clock.now() } as const
@@ -114,94 +118,112 @@ export async function driveRun(input: RunInput): Promise<RunResult> {
   }
   report({ type: 'run-started', spec, choice, worktree, versions: input.versions ?? {} })
 
-  const setup = input.setup ?? []
-  const prepared = prepareWorktree({
-    clone: input.directory,
-    path: worktree,
-    spec,
-    targetBranch: choice.targetBranch,
-    hasSetup: setup.length > 0,
-    warn: (text) => report({ type: 'warning', text }),
-  })
+  /** The ticket the run holds right now; a halt on an error releases it. */
+  let taken: number | undefined
+  /** The regular course of the run; whatever it throws halts the run. */
+  const regularRun = async (): Promise<RunResult> => {
+    const setup = input.setup ?? []
+    const prepared = prepareWorktree({
+      clone: input.directory,
+      path: worktree,
+      spec,
+      targetBranch: choice.targetBranch,
+      hasSetup: setup.length > 0,
+      warn: (text) => report({ type: 'warning', text }),
+    })
 
-  /** Orderly abort between two tickets: discard what lies around. */
-  const abortBetweenTickets = (): RunResult => {
-    prepared.discard()
-    git(worktree, 'checkout', '-q', '-f', integration)
-    return aborted()
-  }
-
-  /** Runs `setup` in a new worktree, in order; returns the first red command, if there is one. */
-  const runSetup = async (): Promise<CommandOutput | 'aborted' | undefined> => {
-    const timeout = clock.timeout(SETUP_TIME_LIMIT)
-    const signal = AbortSignal.any([timeout, abort])
-    for (const command of setup) {
-      const execution = await input.sandbox.execute(command, { directory: worktree, signal })
-      if (abort.aborted) return 'aborted'
-      if (execution.exitCode === 0 && !timeout.aborted) continue
-      const limit = timeout.aborted
-        ? `\n[ended after ${SETUP_TIME_LIMIT / MINUTE} minutes (time limit for all of setup)]`
-        : ''
-      return { command, output: `${filter(execution.output)}${limit}` }
+    /** Orderly abort between two tickets: discard what lies around. */
+    const abortBetweenTickets = (): RunResult => {
+      prepared.discard()
+      git(worktree, 'checkout', '-q', '-f', integration)
+      return aborted()
     }
-    prepared.setupDone()
-    return undefined
-  }
 
-  const run: RunContext = {
-    ...input,
-    maxAttempts,
-    abort,
-    report,
-    filter,
-    comment,
-    discard: prepared.discard,
-  }
+    /** Runs `setup` in a new worktree, in order; returns the first red command, if there is one. */
+    const runSetup = async (): Promise<CommandOutput | 'aborted' | undefined> => {
+      const timeout = clock.timeout(SETUP_TIME_LIMIT)
+      const signal = AbortSignal.any([timeout, abort])
+      for (const command of setup) {
+        const execution = await input.sandbox.execute(command, { directory: worktree, signal })
+        if (abort.aborted) return 'aborted'
+        if (execution.exitCode === 0 && !timeout.aborted) continue
+        const limit = timeout.aborted
+          ? `\n[ended after ${SETUP_TIME_LIMIT / MINUTE} minutes (time limit for all of setup)]`
+          : ''
+        return { command, output: `${filter(execution.output)}${limit}` }
+      }
+      prepared.setupDone()
+      return undefined
+    }
 
-  const failed = prepared.setupDue ? await runSetup() : undefined
-  if (failed === 'aborted') return abortBetweenTickets()
-  if (failed) {
-    prepared.remove()
-    report({ type: 'run-halted', reason: 'setup', ...failed })
-    const finish: FinishResult = { type: 'skipped', reason: 'setup failed' }
-    await end(finish)
-    return { ...result, finish, halted: 'setup' }
-  }
-  while (true) {
-    const graph = (await tracker.taskGraph(spec)).map((t) => ({
-      ...t,
-      state: frontierState(t, tracker.user),
-    }))
-    report({ type: 'task-graph', tickets: graph })
-    if (abort.aborted) return abortBetweenTickets()
-    const ticket = graph
-      .filter((t) => t.state === 'workable')
-      .sort((a, b) => a.number - b.number)[0]
-    if (!ticket) {
-      const finish = await doFinish(
-        input,
-        graph.every((t) => !t.open),
-        comment,
-        report,
-      )
-      // The spec is done. The branches stay; a conflict is resolved in the human's own directory.
-      if (finish.type !== 'skipped') prepared.remove()
+    const run: RunContext = {
+      ...input,
+      maxAttempts,
+      abort,
+      report,
+      filter,
+      comment,
+      discard: prepared.discard,
+    }
+
+    const failed = prepared.setupDue ? await runSetup() : undefined
+    if (failed === 'aborted') return abortBetweenTickets()
+    if (failed) {
+      prepared.remove()
+      report({ type: 'run-halted', reason: 'setup', ...failed })
+      const finish: FinishResult = { type: 'skipped', reason: 'setup failed' }
       await end(finish)
-      return { ...result, finish }
+      return { ...result, finish, halted: 'setup' }
     }
+    while (true) {
+      const graph = (await tracker.taskGraph(spec)).map((t) => ({
+        ...t,
+        state: frontierState(t, tracker.user),
+      }))
+      report({ type: 'task-graph', tickets: graph })
+      if (abort.aborted) return abortBetweenTickets()
+      const ticket = graph
+        .filter((t) => t.state === 'workable')
+        .sort((a, b) => a.number - b.number)[0]
+      if (!ticket) {
+        const finish = await doFinish(
+          input,
+          graph.every((t) => !t.open),
+          comment,
+          report,
+        )
+        // The spec is done. The branches stay; a conflict is resolved in the human's own directory.
+        if (finish.type !== 'skipped') prepared.remove()
+        await end(finish)
+        return { ...result, finish }
+      }
 
-    await tracker.claim(ticket.number)
-    report({ type: 'ticket-taken', ticket: ticket.number })
-    const outcome = await ticketFlow(ticket, run)
-    if (outcome.result !== 'halted') {
-      result.tickets.push({ number: ticket.number, ...outcome })
-      continue
+      taken = ticket.number
+      await tracker.claim(ticket.number)
+      report({ type: 'ticket-taken', ticket: ticket.number })
+      const outcome = await ticketFlow(ticket, run)
+      if (outcome.result !== 'halted') {
+        taken = undefined
+        result.tickets.push({ number: ticket.number, ...outcome })
+        continue
+      }
+      if (outcome.reason === 'aborted') return aborted()
+      // No credit: ticket, branch and work stay in place.
+      const finish: FinishResult = { type: 'skipped', reason: 'tickets open' }
+      await end(finish)
+      return { ...result, finish, halted: 'credit' }
     }
-    if (outcome.reason === 'aborted') return aborted()
-    // No credit: ticket, branch and work stay in place.
-    const finish: FinishResult = { type: 'skipped', reason: 'tickets open' }
+  }
+
+  try {
+    return await regularRun()
+  } catch (error) {
+    report({ type: 'run-halted', reason: 'error', message: messageOf(error) })
+    const held = taken
+    if (held !== undefined) await orWarn(`Release of #${held}`, () => tracker.release(held))
+    const finish: FinishResult = { type: 'skipped', reason: 'error' }
     await end(finish)
-    return { ...result, finish, halted: 'credit' }
+    return { ...result, finish, halted: 'error' }
   }
 }
 

@@ -74,6 +74,9 @@ export function display(options: DisplayOptions = {}): (e: Event) => string[] {
     select(stripVTControlCharacters(output).split(/\r\n|\r|\n/)).map(
       (l) => `  │ ${short(l, width - 4, true)}`,
     )
+  /** The output that halted a run, as much of it as a comment would get. */
+  const haltOutput = (output: string) =>
+    outputLines(output, (all) => truncateFromStart(all.join('\n')).split('\n'))
 
   const state = newRunState()
   const transcriptItems = transcriber()
@@ -167,10 +170,13 @@ export function display(options: DisplayOptions = {}): (e: Event) => string[] {
       case 'warning':
         return [s.yellow(`⚠ ${e.text}`)]
       case 'run-halted':
+        if (e.reason === 'error') {
+          return [s.red('■ Run halted on an error'), ...haltOutput(e.message)]
+        }
         if (e.reason === 'setup') {
           return [
             `  ${s.red('✘')} Setup: ${e.command}`,
-            ...outputLines(e.output, (all) => truncateFromStart(all.join('\n')).split('\n')),
+            ...haltOutput(e.output),
             s.red('■ Run halted: setup failed, no ticket was taken'),
           ]
         }
@@ -195,7 +201,12 @@ export function display(options: DisplayOptions = {}): (e: Event) => string[] {
                 ? `${choice}: ${f.url}`
                 : f.type === 'none'
                   ? `${choice}: ${integration} stays`
-                  : `${choice} skipped because ${SKIPPED[f.reason]}. Next run: groundhog ${spec}`
+                  : `${choice} skipped because ${SKIPPED[f.reason]}. ${
+                      // After an error: the same command, which may name several specs or none.
+                      f.reason === 'error'
+                        ? 'Run the same command again.'
+                        : `Next run: groundhog ${spec}`
+                    }`
         const tickets =
           integrated === 0
             ? 'no tickets integrated'
@@ -221,6 +232,7 @@ export function display(options: DisplayOptions = {}): (e: Event) => string[] {
 const SKIPPED = {
   'tickets open': 'tickets are open',
   'setup failed': 'setup failed',
+  error: 'the run halted on an error',
   aborted: 'the run was aborted',
 }
 

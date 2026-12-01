@@ -356,6 +356,24 @@ test('a failing setup shows its command and output like a red check, then the ha
   )
 })
 
+test('a halt on an error shows the error, then says to run the same command again', () => {
+  const message = 'Command failed: git push\nfatal: unable to access'
+
+  expect(
+    text([
+      { type: 'run-halted', reason: 'error', message, time: 0 },
+      finished({ type: 'skipped', reason: 'error' }),
+    ]).split('\n'),
+  ).toEqual(
+    expect.arrayContaining([
+      '■ Run halted on an error',
+      '  │ Command failed: git push',
+      '  │ fatal: unable to access',
+      'Finish  skipped because the run halted on an error. Run the same command again.',
+    ]),
+  )
+})
+
 const started = (finish: 'merge' | 'pr' | 'none'): Event => ({
   type: 'run-started',
   spec: 25,

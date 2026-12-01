@@ -4,6 +4,7 @@ import { expect, test } from 'vitest'
 import { type AgentScript, fakeAgent } from './agent.ts'
 import { manualClock } from './clock.ts'
 import { driveRun, type Event } from './engine.ts'
+import { git } from './git.ts'
 import { openLog } from './log.ts'
 import { passthrough } from './sandbox.ts'
 import { commitFile, throwawayRepo, worktreeOf } from './testing/throwaway-repo.ts'
@@ -250,4 +251,20 @@ test('a failing setup has its command and output in setup.log, not in run.jsonl'
   expect(readFileSync(join(path, 'setup.log'), 'utf8')).toBe('$ echo broken; false\nbroken\n')
   const halted = lines(join(path, 'run.jsonl')).find((e) => e.type === 'run-halted')
   expect(halted).toEqual({ type: 'run-halted', reason: 'setup', time: START })
+})
+
+test('the error that halted a run is in its log, without the token', async () => {
+  const { clone } = throwawayRepo()
+  git(clone, 'remote', 'set-url', 'origin', '/gone/gho_secret')
+
+  const path = await run(clone, [], { token: 'gho_secret' })
+
+  expect(lines(join(path, 'run.jsonl'))).toContainEqual(
+    expect.objectContaining({
+      type: 'run-halted',
+      reason: 'error',
+      message: expect.stringContaining('/gone/***'),
+    }),
+  )
+  expect(readFileSync(join(path, 'summary.md'), 'utf8')).toContain('- Halted on an error: `')
 })

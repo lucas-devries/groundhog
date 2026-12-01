@@ -177,7 +177,8 @@ test('a worktree whose setup never ran through, as after a crash, is set up agai
     },
   }
 
-  await expect(run(clone, tracker, [], { setup, sandbox: crash })).rejects.toThrow('crash')
+  const first = await run(clone, tracker, [], { setup, sandbox: crash })
+  expect(first).toMatchObject({ result: { halted: 'error' } })
   await run(clone, tracker, [commits('a')], { setup })
 
   expect(readFileSync(ran, 'utf8')).toBe('ran\n')
