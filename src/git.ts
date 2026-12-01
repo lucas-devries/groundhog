@@ -71,11 +71,6 @@ async function gitProcess(directory: string, args: string[]): Promise<string> {
       err.setEncoding('utf8').on('data', (d) => {
         stderr += d
       })
-      // A process outside the group may keep the output open; the call ends nonetheless.
-      signal.addEventListener('abort', () => {
-        out.destroy()
-        err.destroy()
-      })
     },
   )
   if (signal.aborted) throw new Error(timedOut(args))

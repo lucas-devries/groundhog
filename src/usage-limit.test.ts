@@ -15,11 +15,12 @@ const BUFFER = MINUTE
 async function run(
   script: AgentScript[],
   options: {
-    exhaustedUntil?: () => number | undefined
+    exhaustedUntil?: (signal: AbortSignal) => number | undefined
     clock?: ReturnType<typeof manualClock>
     attempts?: number
     checks?: string[]
     sandbox?: Sandbox
+    abort?: AbortSignal
   } = {},
 ) {
   const { clone } = throwawayRepo()
@@ -39,6 +40,7 @@ async function run(
     agent: fakeAgent(script, options.exhaustedUntil),
     sandbox: options.sandbox ?? passthrough,
     clock,
+    abort: options.abort,
     report: (e) => events.push(e),
   })
   return { result, events, tracker, clone, clock }
@@ -114,6 +116,42 @@ test('if a window is still exhausted before the restart, the engine waits until 
   expect(
     events.filter((e) => e.type === 'pause').map((e) => e.type === 'pause' && e.reset),
   ).toEqual([firstReset, secondReset])
+})
+
+test('the usage question ends after 2 minutes; without an answer the same attempt restarts', async () => {
+  const clock = manualClock()
+  const aborted: boolean[] = []
+
+  const { tracker } = await run([() => ({ success: false, usageLimit: MINUTE }), commits], {
+    clock,
+    exhaustedUntil: (signal) => {
+      clock.advance(2 * MINUTE - 1)
+      aborted.push(signal.aborted)
+      clock.advance(1)
+      aborted.push(signal.aborted)
+      return undefined
+    },
+  })
+
+  expect(aborted).toEqual([false, true])
+  expect(tracker.ticket(2).open).toBe(false)
+})
+
+test('an abort of the run aborts the usage question', async () => {
+  const abort = new AbortController()
+  let aborted: boolean | undefined
+
+  const { result } = await run([() => ({ success: false, usageLimit: MINUTE })], {
+    abort: abort.signal,
+    exhaustedUntil: (signal) => {
+      abort.abort()
+      aborted = signal.aborted
+      return undefined
+    },
+  })
+
+  expect(aborted).toBe(true)
+  expect(result.halted).toBe('aborted')
 })
 
 test('if an abort without a reset time requires credit, the engine halts the run instead of waiting', async () => {

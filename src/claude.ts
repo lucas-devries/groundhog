@@ -1,4 +1,6 @@
+import { once } from 'node:events'
 import { createInterface } from 'node:readline'
+import { PassThrough } from 'node:stream'
 import type { Agent, Hunk, SessionResult, TranscriptItem } from './agent.ts'
 import { runInProcessGroup } from './process-group.ts'
 import type { SrtSandbox } from './sandbox.ts'
@@ -60,15 +62,19 @@ export function claudeAgent(options: ClaudeOptions): Agent {
     },
 
     // `/usage` runs without a sandbox.
-    async exhaustedUntil() {
+    async exhaustedUntil(signal) {
       let until: number | undefined
-      await startProcess(['claude', ...USAGE], { directory: process.cwd(), env }, (line) => {
-        for (const window of readStreamLine(line)?.usage_report?.rate_limits?.limits ?? []) {
-          if (window.percent < 100 || !window.resets_at) continue
-          until = Math.max(until ?? 0, Date.parse(window.resets_at))
-        }
-      })
-      return until
+      await startProcess(
+        ['claude', ...USAGE],
+        { directory: process.cwd(), env, signal },
+        (line) => {
+          for (const window of readStreamLine(line)?.usage_report?.rate_limits?.limits ?? []) {
+            if (window.percent < 100 || !window.resets_at) continue
+            until = Math.max(until ?? 0, Date.parse(window.resets_at))
+          }
+        },
+      )
+      return signal.aborted ? undefined : until
     },
   }
 }
@@ -87,16 +93,24 @@ function environment(token: string): NodeJS.ProcessEnv {
 }
 
 /** Starts `argv` (`claude`, possibly in the sandbox) and passes on every line of stdout and stderr. */
-function startProcess(
+async function startProcess(
   argv: string[],
   { directory, env, signal }: { directory: string; env: NodeJS.ProcessEnv; signal?: AbortSignal },
   onLine: (line: string) => void,
 ): Promise<number | null> {
-  return runInProcessGroup(argv, { cwd: directory, env, signal }, (stdout, stderr) => {
+  const read: Promise<unknown>[] = []
+  const options = { cwd: directory, env, signal }
+  const exitCode = await runInProcessGroup(argv, options, (stdout, stderr) => {
     // stderr ends up in the log too; the evaluation skips lines that aren't JSON.
-    createInterface({ input: stdout }).on('line', onLine)
-    createInterface({ input: stderr }).on('line', onLine)
+    for (const stream of [stdout, stderr]) {
+      // A destroyed stream never ends, and `readline` would swallow its unfinished last line.
+      const text = stream.pipe(new PassThrough(), { end: false })
+      stream.on('close', () => text.end())
+      read.push(once(createInterface({ input: text }).on('line', onLine), 'close'))
+    }
   })
+  await Promise.all(read)
+  return exitCode
 }
 
 interface Plugin {

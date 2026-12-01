@@ -2,8 +2,9 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
-import { afterEach, expect, test, vi } from 'vitest'
+import { afterAll, afterEach, expect, test, vi } from 'vitest'
 import { git, gitNetwork, gitWithHooks } from './git.ts'
+import { leavesGrandchild } from './testing/process-group.ts'
 import { throwawayRepo } from './testing/throwaway-repo.ts'
 
 // A minute of 200 ms, so that the time limit of 10 minutes passes within a test.
@@ -36,13 +37,16 @@ test.each([
   )
 })
 
+const grandchild = leavesGrandchild()
+afterAll(grandchild.kill)
+
 test.each([
   // The child process keeps the output open, so the whole process group has to die.
   { hang: 'hangs', script: 'sleep 60; exit' },
   // A process in a group of its own cannot be hit; its output is given up.
   {
-    hang: 'leaves a process behind that keeps the output open',
-    script: `'${process.execPath}' -e "require('node:child_process').spawn('sleep', ['30'], { detached: true, stdio: 'inherit' }).unref()"; exit`,
+    hang: 'hangs and has left a process behind that keeps the output open',
+    script: `${grandchild.command}; sleep 60; exit`,
   },
 ])('a network call that $hang counts as failed at the time limit and is retried', async (c) => {
   const { clone } = throwawayRepo()

@@ -25,6 +25,8 @@ All notable changes to groundhog. The format follows [Keep a Changelog](https://
 
 ### Fixed
 
+- **A process that holds the output open.** A session, a check or a `setup` command ends when its process exits, even if a process it started keeps its output open; what was written until then is kept. So their time limits take effect in this case too, and pressing Ctrl+C twice ends such a session.
+- **A hanging usage question.** The call that asks Claude for the usage limit ends after 2 minutes, or when you abort the run. It then counts as no answer.
 - **Wide characters on the board.** The board measures lines in terminal cells, so a line with Chinese, Japanese or emoji is wrapped or cut to the width of the window without cutting a character in half.
 - **Last column of the board.** The `…` of a cut line shows again, and the rules reach the edge of the window.
 - **Selecting text on the board.** The board no longer captures the mouse, so you can select and copy text as in any other program. The mouse wheel still scrolls the transcript, in terminals with alternate scroll mode.

@@ -38,6 +38,8 @@ export type TicketOutcome =
 const SESSION_TIME_LIMIT = 60 * MINUTE
 /** For one pass of all checks together. */
 const CHECKS_TIME_LIMIT = 15 * MINUTE
+/** For the question when the usage limit resets. */
+const USAGE_TIME_LIMIT = 2 * MINUTE
 /** After the usage limit reset: `resetsAt` is rounded to seconds, the server clock may differ. */
 const RESET_BUFFER = MINUTE
 
@@ -154,7 +156,9 @@ async function pause({ run, ticket }: Flow, until: number): Promise<void> {
     run.report({ type: 'pause', ticket: ticket.number, reset })
     await run.clock.wait(Math.max(0, reset - run.clock.now()) + RESET_BUFFER, run.abort)
     throwIfAborted(run)
-    reset = await run.agent.exhaustedUntil()
+    const signal = AbortSignal.any([run.clock.timeout(USAGE_TIME_LIMIT), run.abort])
+    reset = await run.agent.exhaustedUntil(signal)
+    throwIfAborted(run)
   }
 }
 
