@@ -57,9 +57,12 @@ test('the tool calls of a subagent carry its name, and its end shows as done wit
     ]),
   ).toBe(
     [
-      '  │ ⏺ Agent Spec review',
-      '  │ ↳ Spec review · ⏺ Bash git diff',
-      '  │ ✔ Spec review done · No gaps.',
+      '',
+      '⏺ Agent Spec review',
+      // A subagent's call stays compact below the call that started it.
+      '  ↳ Spec review · ⏺ Bash git diff',
+      '',
+      '✔ Spec review done · No gaps.',
     ].join('\n'),
   )
 })
@@ -84,14 +87,46 @@ test('the transcript shows text, tool calls with the most important argument and
     ]),
   ).toBe(
     [
-      '  │ I read the tests first.',
-      '  │ ⏺ Bash npm test',
-      '  │   ⎿ ✔ one ✔ two ℹ pass 2',
-      '  │ ⏺ Read /repo/a.ts',
-      '  │   ⎿ File not found',
-      '  │   ⎿ red on',
+      '',
+      '⏺ I read the tests first.',
+      '',
+      '⏺ Bash npm test',
+      '  ⎿ ✔ one ✔ two ℹ pass 2',
+      '',
+      '⏺ Read /repo/a.ts',
+      '  ⎿ File not found',
+      '  ⎿ red on',
     ].join('\n'),
   )
+})
+
+test('a text starts with ⏺, keeps its indentation and spacing, and several blank lines collapse into one', () => {
+  const said = [
+    '',
+    '  ',
+    'The fix:',
+    '',
+    '    if (a)  return b   // aligned',
+    '\tdone()',
+    '',
+    ' \t',
+    '',
+    'Done.\r',
+    '',
+    '',
+  ].join('\n')
+
+  expect(display()(assistant({ type: 'text', text: said }))).toEqual([
+    '',
+    '⏺ The fix:',
+    '',
+    '      if (a)  return b   // aligned',
+    '  \tdone()',
+    '',
+    '  Done.',
+  ])
+  // Nothing visible, no empty line either.
+  expect(display()(assistant({ type: 'text', text: '\x1b[2K\n' }))).toEqual([])
 })
 
 test('a change appears as a diff from structuredPatch, a new file from content, at most 12 lines', () => {
@@ -126,21 +161,18 @@ test('a change appears as a diff from structuredPatch, a new file from content, 
     ]),
   ).toBe(
     [
-      '  │   ⎿ 2 lines added, 2 removed',
-      '  │        7   a',
-      '  │        8 - b',
-      '  │        8 + c',
-      '  │        9 + d',
-      '  │       10   e',
-      '  │       20 - x',
-      '  │   ⎿ 14 lines added, 0 removed',
-      ...Array.from(
-        { length: 12 },
-        (_, i) => `  │     ${String(i + 1).padStart(4)} + line ${i + 1}`,
-      ),
-      '  │          … 2 more lines',
-      '  │   ⎿ 1 line added, 0 removed',
-      '  │        1 + one',
+      '  ⎿ 2 lines added, 2 removed',
+      '       7   a',
+      '       8 - b',
+      '       8 + c',
+      '       9 + d',
+      '      10   e',
+      '      20 - x',
+      '  ⎿ 14 lines added, 0 removed',
+      ...Array.from({ length: 12 }, (_, i) => `    ${String(i + 1).padStart(4)} + line ${i + 1}`),
+      '         … 2 more lines',
+      '  ⎿ 1 line added, 0 removed',
+      '       1 + one',
     ].join('\n'),
   )
 })
@@ -352,32 +384,40 @@ test('a real session, reported through the engine, appears continuously without 
 
   const lines = text(events, { width: 80 }).split('\n')
   expect(lines.join('\n')).not.toContain('\x1b')
-  expect(lines.filter((l) => l.startsWith('  │') && l.length > 80)).toEqual([])
+  // Everything between the start of the attempt and its verifications is the transcript.
+  const transcript = lines.slice(
+    lines.indexOf('  ▶ Running') + 1,
+    lines.indexOf('  ✔ Session successful'),
+  )
+  expect(transcript.filter((l) => l.length > 80)).toEqual([])
   const from = (start: string, n: number) => {
     const i = lines.indexOf(start)
     return lines.slice(i, i + n)
   }
-  expect(from('━━ #2 taken', 3)).toEqual([
+  expect(from('━━ #2 taken', 4)).toEqual([
     '━━ #2 taken',
     '  ▶ Running',
-    '  │ ⏺ Write /tmp/echter-run/fizzbuzz.mjs',
+    '',
+    '⏺ Write /tmp/echter-run/fizzbuzz.mjs',
   ])
-  expect(from('  │ ⏺ Edit /tmp/echter-run/fizzbuzz.mjs', 5)).toEqual([
-    '  │ ⏺ Edit /tmp/echter-run/fizzbuzz.mjs',
-    '  │   ⎿ 1 line added, 1 removed',
-    '  │        1   export const fizzbuzz = (n) =>',
-    "  │        2 -   (n % 3 ? '' : 'Fizz') + (n % 5 ? '' : 'Buzz') || String(n);",
-    "  │        2 +   (n % 3 ? '' : 'Fizz') + (n % 5 ? '' : 'Buzz') + (n % 7 ? '' : '",
+  expect(from('⏺ Edit /tmp/echter-run/fizzbuzz.mjs', 5)).toEqual([
+    '⏺ Edit /tmp/echter-run/fizzbuzz.mjs',
+    '  ⎿ 1 line added, 1 removed',
+    '       1   export const fizzbuzz = (n) =>',
+    "       2 -   (n % 3 ? '' : 'Fizz') + (n % 5 ? '' : 'Buzz') || String(n);",
+    "       2 +   (n % 3 ? '' : 'Fizz') + (n % 5 ? '' : 'Buzz') + (n % 7 ? '' : 'Bazz",
   ])
-  expect(from('  │ ⏺ Read /tmp/echter-run/fizzbuzz.mjs', 2)[1]).toMatch(
-    /^ {2}│ {3}⎿ 1 export const fizzbuzz.*…$/,
+  expect(from('⏺ Read /tmp/echter-run/fizzbuzz.mjs', 2)[1]).toMatch(
+    /^ {2}⎿ 1 export const fizzbuzz.*…$/,
   )
-  expect(from('  │ Fertig. Tests grün (1 pass, 0 fail), Commit `2598225`.', 9)).toEqual([
-    '  │ Fertig. Tests grün (1 pass, 0 fail), Commit `2598225`.',
-    "  │ - `fizzbuzz.mjs:2` → `+ (n % 7 ? '' : 'Bazz')` angehängt",
-    '  │ - `fizzbuzz.test.mjs` → Asserts für 7, 21, 35, 105 ergänzt',
-    '  │ - Commit ohne Claude-Trailer',
-    expect.stringMatching(/^ {2}│ Übersprungen: nix\. .*…$/),
+  expect(from('⏺ Fertig. Tests grün (1 pass, 0 fail), Commit `2598225`.', 11)).toEqual([
+    '⏺ Fertig. Tests grün (1 pass, 0 fail), Commit `2598225`.',
+    '',
+    "  - `fizzbuzz.mjs:2` → `+ (n % 7 ? '' : 'Bazz')` angehängt",
+    '  - `fizzbuzz.test.mjs` → Asserts für 7, 21, 35, 105 ergänzt',
+    '  - Commit ohne Claude-Trailer',
+    '',
+    expect.stringMatching(/^ {2}Übersprungen: nix\. .*…$/),
     '  ✔ Session successful',
     '  ✔ HEAD on ticket/2',
     '  ✔ new commit since fork point',
@@ -403,9 +443,9 @@ test('with colour: + green, - red, code with syntax colours, errors red', () => 
     { color: true },
   ).split('\n')
   const [, minus, plus, error] = lines
-  expect(minus).toBe('  │     \x1b[31m   1 -\x1b[0m \x1b[2mlet a = 1\x1b[0m')
-  expect(plus?.startsWith('  │     \x1b[32m   1 +\x1b[0m ')).toBe(true)
+  expect(minus).toBe('    \x1b[31m   1 -\x1b[0m \x1b[2mlet a = 1\x1b[0m')
+  expect(plus?.startsWith('    \x1b[32m   1 +\x1b[0m ')).toBe(true)
   // Syntax colours: the keyword is coloured.
   expect(plus).toContain('mconst\x1b[')
-  expect(error).toBe('  │   \x1b[31m⎿ broken\x1b[0m')
+  expect(error).toBe('  \x1b[31m⎿ broken\x1b[0m')
 })

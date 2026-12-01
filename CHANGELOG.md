@@ -6,6 +6,7 @@ All notable changes to groundhog. The format follows [Keep a Changelog](https://
 
 ### Changed
 
+- **Empty lines in the transcript.** One comes before every text, tool call and finished subagent; the calls of a subagent stay compact. The agent's text starts with `⏺` and keeps its indentation and paragraph breaks. Transcript lines no longer start with a `│` bar.
 - **Ticket end and push on the board.** The transcript shows each push, and how each ticket ended: done with its commit, or failed for good with the red verification.
 - **The board stays after the batch.** The closing lines of every run and the overview of the batch come at the end of the transcript, and the footer names the outcome. Leave the board with `q`, Esc or Ctrl+C. The closing lines then appear on the normal screen as before. Between the specs of a batch, the board no longer closes and reopens.
 - **Herdr shows the end of a run.** The pane reports `idle` with the outcome (done, ready-for-human, halted, conflict or aborted) at the end of each run, which Herdr shows as Done. On a board, groundhog leaves the agent list only when you quit it. In hc, a halted run or a merge conflict now reports `error` instead of `done`.

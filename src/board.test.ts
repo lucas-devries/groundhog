@@ -39,6 +39,19 @@ const assistant = (ticket: number, text: string, session = 1): Event => ({
   line: JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text }] } }),
   time: 0,
 })
+/** A tool call of a subagent: exactly one transcript line, without an empty line before it. */
+const subagentCall = (ticket: number, command: string): Event => ({
+  type: 'session-output',
+  ticket,
+  session: 1,
+  line: JSON.stringify({
+    type: 'assistant',
+    parent_tool_use_id: 'a',
+    message: { content: [{ type: 'tool_use', name: 'Bash', input: { command } }] },
+  }),
+  time: 0,
+})
+const subagentLine = (command: string) => `  ↳ Subagent · ⏺ Bash ${command}`
 const rule = '─'.repeat(60)
 
 test('before the first ticket: header and the task-graph with the state from the tracker', () => {
@@ -101,7 +114,7 @@ test('a ticket goes through its states; the transcripts of every session stay in
   let s = state({ type: 'ticket-taken', ticket: 27, time: 0 }, attempt(1), assistant(27, 'one'))
   expect(s[2]).toBe('  #27 ▶ running')
   expect(s[3]).toBe('  #28 · waiting')
-  expect(s.slice(5, 8)).toEqual(['━━ #27', '  │ one', ''])
+  expect(s.slice(5, 9)).toEqual(['━━ #27', '', '⏺ one', ''])
   expect(s.at(-1)).toBe('#27')
 
   s = state(
@@ -109,8 +122,8 @@ test('a ticket goes through its states; the transcripts of every session stay in
     verification('new commit since fork point', false),
   )
   expect(s[2]).toBe('  #27 ↻ Attempt 1 of 3 failed')
-  expect(s.slice(6, 10)).toEqual([
-    '  │ one',
+  expect(s.slice(7, 11)).toEqual([
+    '⏺ one',
     '  ✔ Session successful',
     '  ✘ new commit since fork point',
     '',
@@ -119,7 +132,7 @@ test('a ticket goes through its states; the transcripts of every session stay in
   // The next attempt follows below the previous one.
   s = state(attempt(2), assistant(27, 'two', 2))
   expect(s[2]).toBe('  #27 ▶ running · Attempt 2 of 3')
-  expect(s.slice(9, 12)).toEqual(['━━ #27 · Attempt 2 of 3', '  │ two', ''])
+  expect(s.slice(10, 14)).toEqual(['━━ #27 · Attempt 2 of 3', '', '⏺ two', ''])
   expect(s.at(-1)).toBe('#27 · Attempt 2 of 3')
 
   // Pause at the usage limit; the restart of the same attempt is a new session.
@@ -137,15 +150,16 @@ test('a ticket goes through its states; the transcripts of every session stay in
   expect(s[2]).toBe('  #27 ⏸ Pause at usage limit until 03:10')
   s = state(assistant(27, 'three', 3))
   expect(s[2]).toBe('  #27 ▶ running · Attempt 2 of 3')
-  expect(s.slice(6, 14)).toEqual([
-    '  │ one',
+  expect(s.slice(5, 14)).toEqual([
     '  ✔ Session successful',
     '  ✘ new commit since fork point',
     '━━ #27 · Attempt 2 of 3',
-    '  │ two',
+    '',
+    '⏺ two',
     '  ⛔ Block: Bash curl example.com',
     '  ⏸ Usage limit reached, pause until 03:10',
-    '  │ three',
+    '',
+    '⏺ three',
   ])
 
   s = state(
@@ -170,6 +184,40 @@ test('a ticket that failed for good shows its reason and blocks its dependents',
     '  #27 ✘ ready-for-human · Check: npm test',
     '  #28 ○ blocked by #27',
   ])
+})
+
+test('empty lines set apart the transcript, also right below the separator of an attempt', () => {
+  const s = screen(
+    [
+      started,
+      graph(ticket(27)),
+      { type: 'attempt-started', ticket: 27, attempt: 1, of: 3, time: 0 },
+      assistant(27, 'Tests are green.\n  npm test'),
+      subagentCall(27, 'git diff'),
+    ],
+    60,
+    14,
+  )
+  expect(s.slice(4, 10)).toEqual([
+    '━━ #27',
+    '',
+    '⏺ Tests are green.',
+    '    npm test',
+    subagentLine('git diff'),
+    '',
+  ])
+})
+
+test('a long text line is truncated, and its empty line scrolls like any other line', () => {
+  const b = board()
+  b.report(started)
+  for (const text of ['one', 'two', 'x'.repeat(100)]) b.report(assistant(27, text))
+  /** The transcript of a window with room for three of its lines. */
+  const shown = () => b.screen(40, 8).slice(3, 6)
+
+  expect(shown()).toEqual(['⏺ two', '', `⏺ ${'x'.repeat(37)}…`])
+  b.input(KEY.up)
+  expect(shown()).toEqual(['', '⏺ two', ''])
 })
 
 test('the transcript shows the push and how each ticket ended', () => {
@@ -310,13 +358,13 @@ test('warnings of the engine stand above the transcript', () => {
 
 test('overlong lines are truncated, the transcript shows its end, the screen always has exactly the height', () => {
   const long = 'x'.repeat(100)
-  const lines = Array.from({ length: 20 }, (_, i) => assistant(27, `line ${i + 1}`))
+  const lines = Array.from({ length: 20 }, (_, i) => subagentCall(27, `line ${i + 1}`))
   const run: Event[] = [
     started,
     graph(ticket(27)),
     { type: 'attempt-started', ticket: 27, attempt: 1, of: 3, time: 0 },
     ...lines,
-    assistant(27, long),
+    subagentCall(27, long),
   ]
   const b = board()
   for (const e of run) b.report(e)
@@ -325,10 +373,10 @@ test('overlong lines are truncated, the transcript shows its end, the screen alw
   expect(s).toHaveLength(10)
   expect(s.every((l) => l.length <= 40)).toBe(true)
   expect(s.slice(4, 9)).toEqual([
-    '  │ line 18',
-    '  │ line 19',
-    '  │ line 20',
-    `  │ ${'x'.repeat(35)}…`,
+    subagentLine('line 18'),
+    subagentLine('line 19'),
+    subagentLine('line 20'),
+    subagentLine(`${'x'.repeat(17)}…`),
     '─'.repeat(40),
   ])
 
@@ -339,13 +387,13 @@ test('overlong lines are truncated, the transcript shows its end, the screen alw
 test('the board holds the last 10,000 transcript lines and drops older ones', () => {
   const b = board()
   b.report(started)
-  for (let i = 1; i <= 10_001; i++) b.report(assistant(27, `line ${i}`))
+  for (let i = 1; i <= 10_001; i++) b.report(subagentCall(27, `line ${i}`))
   b.report({ type: 'verification', ticket: 27, name: 'Check: npm test', ok: true, time: 0 })
 
   // A window taller than the limit shows everything the board holds.
   const s = b.screen(60, 10_010)
-  expect(s).toContain('  │ line 3')
-  expect(s).not.toContain('  │ line 2')
+  expect(s).toContain(subagentLine('line 3'))
+  expect(s).not.toContain(subagentLine('line 2'))
   expect(s.filter((l) => l.startsWith('  ')).length).toBe(10_000)
 })
 
@@ -372,14 +420,14 @@ function scrollable(count = 20) {
   b.report(graph(ticket(27)))
   let n = 0
   const say = (more: number) => {
-    for (let i = 0; i < more; i++) b.report(assistant(27, `line ${++n}`))
+    for (let i = 0; i < more; i++) b.report(subagentCall(27, `line ${++n}`))
   }
   say(count)
   const view = (height = 10) => b.screen(60, height)
   /** Numbers of the transcript lines on the screen. */
   const shown = (height = 10) =>
     view(height)
-      .flatMap((l) => l.match(/^ {2}│ line (\d+)$/)?.[1] ?? [])
+      .flatMap((l) => l.match(/⏺ Bash line (\d+)$/)?.[1] ?? [])
       .map(Number)
   view()
   return { b, say, view, shown }

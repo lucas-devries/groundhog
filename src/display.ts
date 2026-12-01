@@ -47,26 +47,36 @@ export function display(options: DisplayOptions = {}): (e: Event) => string[] {
     switch (e.type) {
       case 'session-output':
         return transcriptItems(e.line).flatMap((t) => {
-          if (t.kind === 'text')
-            return t.text
-              .split('\n')
-              .filter((l) => l.trim())
-              .map((l) => `  │ ${short(l, width - 4)}`)
+          // An empty line sets apart each text, tool call of the session and finished subagent.
+          if (t.kind === 'text') {
+            const text = stripVTControlCharacters(t.text)
+              .replace(/\r/g, '')
+              .replace(/^\s*\n/, '')
+              .trimEnd()
+              .replace(/\n(\s*\n)+/g, '\n\n')
+            if (!text) return []
+            const indented = text.split('\n').map((l, i) => {
+              const marker = i === 0 ? '⏺ ' : '  '
+              return l && `${marker}${short(l, width - 2, true)}`
+            })
+            return ['', ...indented]
+          }
           if (t.kind === 'tool') {
-            const by = t.agent ? `↳ ${t.agent} · ` : ''
-            const argument = short(t.argument, width - 8 - t.name.length - by.length)
-            return [`  │ ${s.dim(by)}${s.cyan('⏺')} ${s.bold(t.name)} ${s.dim(argument)}`]
+            const by = t.agent ? `  ↳ ${t.agent} · ` : ''
+            const argument = short(t.argument, width - 3 - t.name.length - by.length)
+            const call = `${s.dim(by)}${s.cyan('⏺')} ${s.bold(t.name)} ${s.dim(argument)}`
+            return t.agent ? [call] : ['', call]
           }
           if (t.kind === 'agent-done') {
             const [mark, verb] = t.error ? [s.red('✘'), 'failed'] : [s.green('✔'), 'done']
             const head = `${t.agent} ${verb}`
-            const report = t.report ? ` · ${short(t.report, width - 10 - head.length)}` : ''
-            return [`  │ ${mark} ${s.bold(t.agent)} ${verb}${s.dim(report)}`]
+            const report = t.report ? ` · ${short(t.report, width - 5 - head.length)}` : ''
+            return ['', `${mark} ${s.bold(t.agent)} ${verb}${s.dim(report)}`]
           }
           if (t.kind === 'result') {
-            return [`  │   ${(t.error ? s.red : s.dim)(`⎿ ${short(t.text, width - 8)}`)}`]
+            return [`  ${(t.error ? s.red : s.dim)(`⎿ ${short(t.text, width - 4)}`)}`]
           }
-          return diff(t, width - 6, s).map((l) => `  │   ${l}`)
+          return diff(t, width - 2, s).map((l) => `  ${l}`)
         })
       case 'run-started': {
         const version = e.versions.groundhog ? ` ${e.versions.groundhog}` : ''
