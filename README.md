@@ -144,7 +144,7 @@ The engine runs outside the sandbox. It holds your `gh` token and does every git
 Every session, its checks and `setup` run inside `srt`:
 
 - **Writable:** the run's worktree, the `.git` directory your clone shares with it, `~/.claude` (except `settings.json`), `~/.claude.json`, the npm cache and temp.
-- **Read-only:** `.git/hooks`, `.git/config`, the worktree's `.git` file, the files in `.git/worktrees/spec-<n>/` that point git elsewhere (`commondir`, `gitdir`, `config.worktree`) and everything else, your working directory included.
+- **Read-only:** `.git/hooks`, `.git/config`, `.git/commondir`, `.git/info`, groundhog's own log and lock in `.git`, the parts of `.git` that belong to your other worktrees, the worktree's `.git` file, the files in `.git/worktrees/spec-<n>/` that point git elsewhere (`commondir`, `gitdir`, `config.worktree`) and everything else, your working directory included.
 - **Hidden:** `~/.ssh`, `~/.config/gh` and `~/.npmrc`.
 - **Network:** `api.anthropic.com`, `claude.ai`, `platform.claude.com`, `registry.npmjs.org`, `api.github.com` and `github.com`, plus your `sandbox.hosts`. Nothing else, and there's no switch for an open network.
 - **Refusals:** a call the sandbox refuses is a _block_. It doesn't change green or red, but it's highlighted in the transcript and counted in the summary.

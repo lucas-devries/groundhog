@@ -11,6 +11,7 @@ const PATHS = {
   directory: '/home/ada/.cache/groundhog/worktrees/clone-1a2b3c4d/spec-7',
   gitDir: '/work/clone/.git',
   worktreeGitDir: '/work/clone/.git/worktrees/spec-7',
+  otherWorktrees: ['/work/clone/.git/worktrees/spec-8'],
   home: '/home/ada',
   temp: '/tmp',
   settingsDir: '/tmp/srt-x',
@@ -45,10 +46,15 @@ test('srt config without extra hosts: fixed host list, writing only to the workt
         '/home/ada/.claude/settings.json',
         '/work/clone/.git/hooks',
         '/work/clone/.git/config',
+        '/work/clone/.git/commondir',
+        '/work/clone/.git/info',
+        '/work/clone/.git/groundhog',
+        '/work/clone/.git/groundhog.lock',
         '/home/ada/.cache/groundhog/worktrees/clone-1a2b3c4d/spec-7/.git',
         '/work/clone/.git/worktrees/spec-7/commondir',
         '/work/clone/.git/worktrees/spec-7/gitdir',
         '/work/clone/.git/worktrees/spec-7/config.worktree',
+        '/work/clone/.git/worktrees/spec-8',
         '/tmp/srt-x',
       ],
     },
@@ -101,6 +107,8 @@ test('srtSandbox starts a command via the srt CLI with a protected config for th
   const { clone } = throwawayRepo()
   const worktree = worktreeOf(clone)
   git(clone, 'worktree', 'add', '-q', '--detach', worktree)
+  const other = `${worktree}-other`
+  git(clone, 'worktree', 'add', '-q', '--detach', other)
   const sandbox = srtSandbox(['npm.example.com'], commonDir(clone))
   const argv = sandbox.wrap(['claude', '-p', 'a b'], worktree)
 
@@ -114,6 +122,7 @@ test('srtSandbox starts a command via the srt CLI with a protected config for th
       directory: worktree,
       gitDir: commonDir(clone),
       worktreeGitDir: join(commonDir(clone), 'worktrees', basename(worktree)),
+      otherWorktrees: [join(commonDir(clone), 'worktrees', basename(other))],
       hosts: ['npm.example.com'],
       home: homedir(),
       temp: tmpdir(),
@@ -132,6 +141,9 @@ test.runIf(srtStarts)('for real: a session in srt can commit in a worktree', asy
   const { clone } = throwawayRepo()
   const worktree = worktreeOf(clone)
   git(clone, 'worktree', 'add', '-q', '--detach', worktree)
+  const other = `${worktree}-other`
+  git(clone, 'worktree', 'add', '-q', '--detach', other)
+  mkdirSync(join(clone, '.git/groundhog'))
   // Temp is writable as a whole; narrowed, so that the clone lies outside it.
   const temp = join(dirname(clone), 'temp')
   mkdirSync(temp)
@@ -153,9 +165,17 @@ test.runIf(srtStarts)('for real: a session in srt can commit in a worktree', asy
     'git config user.name other',
     'echo x > .git',
     `echo x > '${own}/commondir'`,
+    `echo x > '${clone}/.git/commondir'`,
+    `echo x > '${clone}/.git/info/exclude'`,
+    `echo x > '${clone}/.git/groundhog/x'`,
+    `echo x > '${clone}/.git/groundhog.lock'`,
+    `echo x > '${clone}/.git/worktrees/${basename(other)}/commondir'`,
     `echo x > '${clone}/human.txt'`,
   ]) {
     expect((await execute(command)).exitCode, command).not.toBe(0)
   }
   expect(existsSync(join(clone, 'human.txt'))).toBe(false)
+  // The placeholders srt makes for missing deny paths are gone again.
+  expect(existsSync(join(clone, '.git/commondir'))).toBe(false)
+  expect(git(clone, 'status', '--porcelain')).toBe('')
 })

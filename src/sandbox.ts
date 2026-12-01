@@ -1,7 +1,7 @@
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { SandboxManager } from '@anthropic-ai/sandbox-runtime'
 import { git } from './git.ts'
 import { runInProcessGroup } from './process-group.ts'
@@ -37,10 +37,15 @@ export function srtSandbox(hosts: string[], gitDir: string): SrtSandbox {
   const call = (directory: string, rest: string[]) => {
     const file = join(settingsDir, 'settings.json')
     const worktreeGitDir = git(directory, 'rev-parse', '--absolute-git-dir')
+    const worktrees = join(gitDir, 'worktrees')
     const paths = {
       directory,
       gitDir,
       worktreeGitDir,
+      // A clone without worktrees has no such folder.
+      otherWorktrees: (existsSync(worktrees) ? readdirSync(worktrees) : [])
+        .filter((name) => name !== basename(worktreeGitDir))
+        .map((name) => join(worktrees, name)),
       hosts,
       home: homedir(),
       temp: tmpdir(),
@@ -90,6 +95,8 @@ export interface SrtPaths {
   gitDir: string
   /** The worktree's own part of `gitDir`, `worktrees/<name>`. */
   worktreeGitDir: string
+  /** The parts of `gitDir` that belong to the clone's other worktrees. */
+  otherWorktrees: string[]
   hosts: string[]
   home: string
   temp: string
@@ -99,7 +106,8 @@ export interface SrtPaths {
 
 /** The `srt` config of a session or check. */
 export function srtConfig(paths: SrtPaths) {
-  const { directory, gitDir, worktreeGitDir, hosts, home, temp, settingsDir } = paths
+  const { directory, gitDir, worktreeGitDir, otherWorktrees, hosts, home, temp, settingsDir } =
+    paths
   return {
     network: { allowedDomains: [...FIXED_HOSTS, ...hosts], deniedDomains: [] },
     filesystem: {
@@ -117,12 +125,19 @@ export function srtConfig(paths: SrtPaths) {
         join(home, '.claude/settings.json'),
         join(gitDir, 'hooks'),
         join(gitDir, 'config'),
+        // The engine's git, outside the sandbox, reads these of the shared git directory as well.
+        join(gitDir, 'commondir'),
+        join(gitDir, 'info'),
+        // The engine writes its log and lock there; a link planted in it would lead its writes away.
+        join(gitDir, 'groundhog'),
+        join(gitDir, 'groundhog.lock'),
         // The file that points the worktree at its repository.
         join(directory, '.git'),
         // They could point the engine's git, outside the sandbox, at other hooks and config.
         join(worktreeGitDir, 'commondir'),
         join(worktreeGitDir, 'gitdir'),
         join(worktreeGitDir, 'config.worktree'),
+        ...otherWorktrees,
         settingsDir,
       ],
     },
