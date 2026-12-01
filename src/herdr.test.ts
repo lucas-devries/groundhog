@@ -133,20 +133,19 @@ test('an aborted run reports idle, not done', () => {
   )
 })
 
-test('at the end of the process, a report still working or blocked turns idle; done and error stay', () => {
-  const idle = `\x1b]7501;state=idle:app=groundhog:msg=${btoa('Stopped')}:progress=0\x07`
-  for (const events of [[], [started], [started, graph(ticket(2)), taken(2)]]) {
+test('at the end of the process, groundhog clears its report, whatever it last said', () => {
+  for (const events of [
+    [],
+    [started],
+    [started, graph(ticket(2)), taken(2)],
+    [started, finished],
+  ]) {
     const herdr = reporter({ HC_TERMINAL_ID: 't1' })
     for (const e of events) herdr.report(e)
     herdr.release()
-    expect(herdr.written.at(-1)).toBe(idle)
+    expect(herdr.written.at(-1)).toBe('\x1b]7501;state=clear\x07')
   }
-  const ended = reporter({ HC_TERMINAL_ID: 't1' })
-  for (const e of [started, finished]) ended.report(e)
-  const before = ended.written.length
-  ended.release()
-  expect(ended.written).toHaveLength(before)
-  // Outside hc nothing was reported, so nothing is closed.
+  // Outside hc nothing was reported, so nothing is cleared.
   const outside = reporter({})
   outside.release()
   expect(outside.written).toEqual([])

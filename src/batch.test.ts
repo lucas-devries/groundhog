@@ -412,6 +412,7 @@ test('Herdr hears of the start, of every run and ticket, and is released at the 
   const states = [...fake.output().matchAll(/\]7501;state=(\w+)/g)].map((m) => m[1])
   expect(states).toEqual(['blocked', 'working', 'working', 'done', 'working', 'working', 'done'])
   fake.send('exit')
+  expect(fake.output().endsWith('\x1b]7501;state=clear\x07')).toBe(true)
   expect(told().at(-1)?.[0]).toBe('release-agent')
   expect(told()).toHaveLength(7)
 })

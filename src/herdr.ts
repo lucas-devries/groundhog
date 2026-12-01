@@ -35,9 +35,10 @@ export function herdrReporter({
 }): {
   report: (e: Event) => void
   /**
-   * When groundhog exits, on a board only after the human quits it: frees the pane again, if groundhog ever reported to it, and turns a
-   * report to hc that still says working or blocked into idle. hc keeps a report until the
-   * terminal closes, not until groundhog exits. A done or error from the end of the run stays.
+   * When groundhog exits, on a board only after the human quits it: frees the pane again, if
+   * groundhog ever reported to it, and clears the report to hc. hc keeps a report until the
+   * terminal closes, not until groundhog exits, so without the clear groundhog would stay in the
+   * agent list of a shell it no longer runs in.
    */
   release: () => void
 } {
@@ -47,8 +48,6 @@ export function herdrReporter({
   let seq = Date.now() * 1000
   let reported = false
   let state = newRunState()
-  /** The last status sent to hc. */
-  let last = ''
 
   const call = (pane: string, command: string, ...rest: string[]) => {
     seq += 1
@@ -60,7 +59,6 @@ export function herdrReporter({
   /** `ESC ]7501;key=value:key=value BEL`, `msg` in Base64. */
   const osc = (status: string, msg: string, progress: number) => {
     if (!hc) return
-    last = status
     const b64 = Buffer.from(msg).toString('base64')
     write(`\x1b]7501;state=${status}:app=groundhog:msg=${b64}:progress=${progress}\x07`)
   }
@@ -102,7 +100,7 @@ export function herdrReporter({
     },
     release: () => {
       if (pane && reported) call(pane, 'release-agent')
-      if (last === 'working' || last === 'blocked') osc('idle', 'Stopped', 0)
+      if (hc) write('\x1b]7501;state=clear\x07')
     },
   }
 }
