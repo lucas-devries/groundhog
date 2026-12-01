@@ -4,6 +4,12 @@ All notable changes to groundhog. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-01
+
+### Added
+
+- **The groundhog greets you.** In a terminal, a start shows the groundhog as small pixel art above the version line. In a pipe nothing changes.
+
 ### Changed
 
 - **The start names the tickets the run cannot reach.** The note about the run has one line per root cause: a ticket that is not released, claimed by someone else, `ready-for-human` or blocked by an open issue outside the spec, followed by every ticket that depends on it. One more line says that the finish will not run in this run. It replaces the `will not be touched` line, and the start asks nothing more than before.
@@ -76,5 +82,6 @@ The first release: a local CLI that works through the tickets of a spec in GitHu
 - Board and transcript in the terminal, continuous output in pipes, a summary as a comment on the spec and a log of every run under `.git/groundhog/runs/`.
 - Usage limits are waited out without using up an attempt. Ctrl+C twice aborts cleanly, and running the same command again resumes.
 
+[0.3.0]: https://github.com/lucas-devries/groundhog/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/lucas-devries/groundhog/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/lucas-devries/groundhog/releases/tag/v0.1.0
