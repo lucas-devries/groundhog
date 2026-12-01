@@ -9,7 +9,7 @@ import { GitHubTracker } from './github.ts'
 import { takeLock } from './lock.ts'
 import { runsFolder } from './log.ts'
 import { type Sandbox, type SrtSandbox, sandboxMissing, srtSandbox } from './sandbox.ts'
-import { frontierState, isReady, type Ticket } from './tracker.ts'
+import { frontierState, isReady, type Ticket, unreachable } from './tracker.ts'
 import { checkedOutElsewhere, worktreePaths } from './worktree.ts'
 
 /** The answer of `@clack/prompts` to Ctrl+C. */
@@ -386,6 +386,59 @@ function describeTickets(tickets: Ticket[], user: string): string {
   return `${tickets.length} tickets, ${released.length} of them released for the agent`
 }
 
+/**
+ * What the "This run" note says about the tickets the run cannot reach: one line per root cause
+ * with the tickets behind it, and that the finish will not run. Empty if every ticket can be
+ * reached.
+ */
+function unreachableLines(tickets: Ticket[], user: string): string[] {
+  // Lowest number first, for the order of the lines.
+  const stuck = unreachable(tickets, user).sort((a, b) => a.number - b.number)
+  if (stuck.length === 0) return []
+  const inSpec = new Set(tickets.map((t) => t.number))
+  const roots = stuck.flatMap((t) => {
+    const causes = rootCauses(t, inSpec, user)
+    return causes.length > 0 ? [{ number: t.number, causes }] : []
+  })
+  const lines = roots.map(({ number, causes }) => {
+    const behind = new Set([number])
+    // A set grows while it is walked, so this follows any number of steps.
+    for (const blocker of behind) {
+      for (const t of stuck) {
+        if (t.blockers.some((b) => b.number === blocker)) behind.add(t.number)
+      }
+    }
+    behind.delete(number)
+    const root = `#${number} ${causes.join(', ')}`
+    return behind.size > 0 ? `${root} → ${issueList([...behind])} unreachable` : root
+  })
+  return [
+    ...lines,
+    `The finish will not run in this run: it needs every ticket closed, and ${issueList(stuck.map((t) => t.number))} cannot be reached.`,
+  ]
+}
+
+/** `#1, #2`, lowest number first. */
+const issueList = (numbers: number[]) =>
+  numbers
+    .toSorted((a, b) => a - b)
+    .map((n) => `#${n}`)
+    .join(', ')
+
+/** Why a ticket cannot be reached by its own fault; empty if only its blockers in the spec hold it. */
+function rootCauses(t: Ticket, inSpec: Set<number>, user: string): string[] {
+  const causes: string[] = []
+  // The frontier rule without the blockers: what holds the ticket even once they are closed.
+  const state = frontierState({ ...t, blockers: [] }, user)
+  if (state === 'ready-for-human' || state === 'not released') causes.push(state)
+  if (state === 'taken') {
+    causes.push(`claimed by ${t.assignees.filter((a) => a !== user).join(', ')}`)
+  }
+  const outside = t.blockers.filter((b) => b.open && !inSpec.has(b.number)).map((b) => b.number)
+  if (outside.length > 0) causes.push(`blocked by open ${issueList(outside)} outside the spec`)
+  return causes
+}
+
 async function menu(
   dialog: MenuDialog,
   specs: number[],
@@ -396,12 +449,11 @@ async function menu(
   const { sandbox } = config
   for (const spec of specs) {
     const tickets = await tracker.taskGraph(spec)
-    const human = tickets.filter((t) => frontierState(t, tracker.user) === 'ready-for-human')
     dialog.note(
       [
         `Spec #${spec}`,
         describeTickets(tickets, tracker.user),
-        ...human.map((t) => `#${t.number}: ready-for-human, will not be touched`),
+        ...unreachableLines(tickets, tracker.user),
         `Checks: ${config.checks.join(' · ')}`,
         `Sandbox: ${sandbox.off ? 'off' : 'on (srt)'}`,
         `Attempts per ticket: ${config.attempts}`,

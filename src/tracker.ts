@@ -49,6 +49,26 @@ export function isReady(tickets: Ticket[], user: string): boolean {
   return tickets.some((t) => ['workable', 'blocked'].includes(frontierState(t, user)))
 }
 
+/**
+ * The open tickets a run over this task-graph cannot reach: those the frontier never takes, even
+ * if every ticket it does take gets closed.
+ */
+export function unreachable(tickets: Ticket[], user: string): Ticket[] {
+  let rest = tickets.filter((t) => t.open)
+  while (true) {
+    const reached = new Set(
+      rest.filter((t) => frontierState(t, user) === 'workable').map((t) => t.number),
+    )
+    if (reached.size === 0) return rest
+    rest = rest
+      .filter((t) => !reached.has(t.number))
+      .map((t) => ({
+        ...t,
+        blockers: t.blockers.map((b) => (reached.has(b.number) ? { ...b, open: false } : b)),
+      }))
+  }
+}
+
 /** The tracker in the shape the engine needs. Behind it: GitHub adapter (#32), in-memory tracker. */
 export interface Tracker {
   /** The logged-in user the engine claims for. */

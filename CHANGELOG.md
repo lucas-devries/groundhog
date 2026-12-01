@@ -6,6 +6,7 @@ All notable changes to groundhog. The format follows [Keep a Changelog](https://
 
 ### Changed
 
+- **The start names the tickets the run cannot reach.** The note about the run has one line per root cause: a ticket that is not released, claimed by someone else, `ready-for-human` or blocked by an open issue outside the spec, followed by every ticket that depends on it. One more line says that the finish will not run in this run. It replaces the `will not be touched` line, and the start asks nothing more than before.
 - **The start checks that the sandbox really starts.** With the sandbox on, it runs one trivial command in the sandbox after the other start checks. If that fails, the start aborts with the command's output, before any ticket is touched. With `sandbox.off` nothing changes.
 - **`sandbox.hosts` is checked at the start.** An entry the sandbox runtime would refuse, such as `https://example.com` or `*`, is reported with every other error of `groundhog.json`.
 - **`git` network calls bridge an outage.** A failing `git fetch`, `git push` or `git ls-remote` no longer ends the run at the first error. It is retried with the same pauses as a `gh` call, for at most 30 minutes in total, with the same warning from the second retry on. Local `git` calls are not retried.
