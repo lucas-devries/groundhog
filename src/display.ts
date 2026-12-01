@@ -74,7 +74,19 @@ export function display(options: DisplayOptions = {}): (e: Event) => string[] {
             return ['', `${mark} ${s.bold(t.agent)} ${verb}${s.dim(report)}`]
           }
           if (t.kind === 'result') {
-            return [`  ${(t.error ? s.red : s.dim)(`⎿ ${short(t.text, width - 4)}`)}`]
+            const filled = stripVTControlCharacters(t.text)
+              .replace(/\t/g, '  ')
+              .split(/[\r\n]+/)
+              .filter((l) => l.trim())
+            // A result without any line still shows its mark, so that a failed one stays visible.
+            const shown = filled.length ? filled.slice(0, RESULT_MAX) : ['']
+            const hidden = filled.length - shown.length
+            if (hidden > 0) shown.push(`… +${hidden} line${hidden === 1 ? '' : 's'}`)
+            const color = t.error ? s.red : s.dim
+            return shown.map((l, i) => {
+              const marker = i === 0 ? '⎿ ' : '  '
+              return `  ${color(`${marker}${short(l.trimEnd(), width - 4, true)}`)}`
+            })
           }
           return diff(t, width - 2, s).map((l) => `  ${l}`)
         })
@@ -203,6 +215,9 @@ export function style(color: boolean) {
     },
   }
 }
+
+/** Lines of a tool result the transcript shows. */
+const RESULT_MAX = 3
 
 const DIFF_MAX = 12
 

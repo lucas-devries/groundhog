@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events'
+import { readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'
 import { board, showBoard } from './board.ts'
 import type { Event } from './run-state.ts'
@@ -246,6 +247,26 @@ test('the transcript shows the push and how each ticket ended', () => {
   expect(lastLineAfter(failed, 100)).toBe(
     '✘ #28 failed for good after 3 attempts (red: Check: npm test) → ready-for-human',
   )
+})
+
+test('the lines of a tool result stand below each other under their call', () => {
+  const recording = readFileSync(
+    new URL('./testing/recordings/claude-session-edit.jsonl', import.meta.url),
+    'utf8',
+  )
+  const output = recording
+    .split('\n')
+    .map((line): Event => ({ type: 'session-output', ticket: 27, session: 1, line, time: 0 }))
+  const s = screen([started, ...output], 100, 200)
+
+  const call = s.findIndex((l) => l.startsWith('⏺ Bash node --test'))
+  expect(s.slice(call + 1, call + 6)).toEqual([
+    '  ⎿ ✔ fizzbuzz (0.280584ms)',
+    '    ℹ tests 1',
+    '    ℹ suites 0',
+    '    … +7 lines',
+    '',
+  ])
 })
 
 /** The task-graph lines of the top, between the header and the rule. */

@@ -67,7 +67,7 @@ test('the tool calls of a subagent carry its name, and its end shows as done wit
   )
 })
 
-test('the transcript shows text, tool calls with the most important argument and results on one line', () => {
+test('the transcript shows text, tool calls with the most important argument and results line by line', () => {
   expect(
     text([
       assistant({ type: 'text', text: 'I read the tests first.' }),
@@ -91,11 +91,15 @@ test('the transcript shows text, tool calls with the most important argument and
       '⏺ I read the tests first.',
       '',
       '⏺ Bash npm test',
-      '  ⎿ ✔ one ✔ two ℹ pass 2',
+      '  ⎿ ✔ one',
+      '    ✔ two',
+      '    ℹ pass 2',
       '',
       '⏺ Read /repo/a.ts',
-      '  ⎿ File not found',
-      '  ⎿ red on',
+      '  ⎿ File',
+      '    not found',
+      '  ⎿ red',
+      '    on',
     ].join('\n'),
   )
 })
@@ -127,6 +131,25 @@ test('a text starts with ⏺, keeps its indentation and spacing, and several bla
   ])
   // Nothing visible, no empty line either.
   expect(display()(assistant({ type: 'text', text: '\x1b[2K\n' }))).toEqual([])
+})
+
+test('a result shows its first 3 lines that are not empty, keeps their indentation and counts the rest', () => {
+  expect(
+    display()(result('\n  FAIL a.test.ts\r\n \t\n\x1b[2K\n    expected 1\n\nat a.ts:3\nfour\n')),
+  ).toEqual(['  ⎿   FAIL a.test.ts', '        expected 1', '    at a.ts:3', '    … +1 line'])
+  expect(display()(result('one\ntwo\nthree'))).toEqual(['  ⎿ one', '    two', '    three'])
+  // A lone carriage return breaks the line too; a tab counts as the two columns it takes.
+  expect(display({ width: 12 })(result('50%\r100%\n\tindented'))).toEqual([
+    '  ⎿ 50%',
+    '    100%',
+    '      inden…',
+  ])
+  // A result without a line still shows, so that a failed one is noticed.
+  expect(display()(result('\n', { is_error: true }))).toEqual(['  ⎿ '])
+  expect(display({ width: 10 })(result('abcdefghij\nklmnopqrst'))).toEqual([
+    '  ⎿ abcde…',
+    '    klmno…',
+  ])
 })
 
 test('a change appears as a diff from structuredPatch, a new file from content, at most 12 lines', () => {
@@ -407,9 +430,16 @@ test('a real session, reported through the engine, appears continuously without 
     "       2 -   (n % 3 ? '' : 'Fizz') + (n % 5 ? '' : 'Buzz') || String(n);",
     "       2 +   (n % 3 ? '' : 'Fizz') + (n % 5 ? '' : 'Buzz') + (n % 7 ? '' : 'Bazz",
   ])
-  expect(from('⏺ Read /tmp/echter-run/fizzbuzz.mjs', 2)[1]).toMatch(
-    /^ {2}⎿ 1 export const fizzbuzz.*…$/,
-  )
+  expect(
+    from('⏺ Bash node --test 2>&1 | tail -12 && git add fizzbuzz.mjs fizzbuzz.test.mjs &&…', 6),
+  ).toEqual([
+    '⏺ Bash node --test 2>&1 | tail -12 && git add fizzbuzz.mjs fizzbuzz.test.mjs &&…',
+    '  ⎿ ✔ fizzbuzz (0.280584ms)',
+    '    ℹ tests 1',
+    '    ℹ suites 0',
+    '    … +7 lines',
+    '',
+  ])
   expect(from('⏺ Fertig. Tests grün (1 pass, 0 fail), Commit `2598225`.', 11)).toEqual([
     '⏺ Fertig. Tests grün (1 pass, 0 fail), Commit `2598225`.',
     '',
@@ -438,14 +468,19 @@ test('with colour: + green, - red, code with syntax colours, errors red', () => 
           structuredPatch: [{ oldStart: 1, newStart: 1, lines: ['-let a = 1', '+const a = 2'] }],
         },
       }),
-      result('broken', { is_error: true }),
+      result('broken\nfor\ngood\nreasons', { is_error: true }),
     ],
     { color: true },
   ).split('\n')
-  const [, minus, plus, error] = lines
+  const [, minus, plus, ...error] = lines
   expect(minus).toBe('    \x1b[31m   1 -\x1b[0m \x1b[2mlet a = 1\x1b[0m')
   expect(plus?.startsWith('    \x1b[32m   1 +\x1b[0m ')).toBe(true)
   // Syntax colours: the keyword is coloured.
   expect(plus).toContain('mconst\x1b[')
-  expect(error).toBe('  \x1b[31m⎿ broken\x1b[0m')
+  expect(error).toEqual([
+    '  \x1b[31m⎿ broken\x1b[0m',
+    '  \x1b[31m  for\x1b[0m',
+    '  \x1b[31m  good\x1b[0m',
+    '  \x1b[31m  … +1 line\x1b[0m',
+  ])
 })
