@@ -165,6 +165,7 @@ Each run keeps a **log** under `.git/groundhog/runs/`, outside your working tree
 ## Stopping and resuming
 
 - **One Ctrl+C does nothing**, so a stray keypress can't cost you a night. Press it twice within 5 seconds to abort cleanly. groundhog then discards the ticket's work in the worktree, leaves the worktree on `spec/<n>`, deletes the ticket branch, removes your assignment and releases the lock.
+- **A GitHub outage or rate limit is waited out.** A failing `gh` call is retried with a pause that doubles from 5 seconds up to 5 minutes, for at most 30 minutes in total; from the second retry on, a warning names the call and the pause. Creating a comment or a PR is retried only if the request never reached GitHub.
 - **A run that hits an unexpected error halts**, for example when a `git` or `gh` call fails. It releases the ticket it had taken, skips the finish, and puts the error into the log and the summary. Worktree and integration branch stay. Run the same command again to continue.
 - **After a crash, just run the same command again.** The integration branch is pushed after every green ticket, so no finished ticket is lost. Whatever a crash left in the worktree is discarded.
 - **Usage limit:** hitting it doesn't use up an attempt. groundhog waits for the reset and starts the same attempt again.

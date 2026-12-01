@@ -565,14 +565,31 @@ test('warnings and the summary line count towards half the window', () => {
     rule,
   ])
   const crowded = screen([started, numbered(8), ...[1, 2, 3, 4, 5].map(warning)], 60, 12)
+  // The oldest give way, so that a wait for GitHub stays visible.
   expect(crowded.slice(2, 7)).toEqual([
     '  … 8 more tickets',
-    '⚠ warning 1',
-    '⚠ warning 2',
     '⚠ warning 3',
+    '⚠ warning 4',
+    '⚠ warning 5',
     rule,
   ])
   expect(crowded).toHaveLength(12)
+})
+
+test('where the tickets that must stay fill the cap, no warning is shown', () => {
+  const s = screen(
+    [
+      started,
+      numbered(3),
+      ...[1, 2, 3].map(
+        (n): Event => ({ type: 'attempt-started', ticket: n, attempt: 1, of: 3, time: 0 }),
+      ),
+      { type: 'warning', text: 'warning', time: 0 },
+    ],
+    60,
+    8,
+  )
+  expect(s.filter((line) => line.startsWith('⚠'))).toEqual([])
 })
 
 test('warnings of the engine stand above the transcript', () => {

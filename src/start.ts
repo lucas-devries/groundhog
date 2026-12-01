@@ -166,7 +166,9 @@ export async function start({
       throw new Abort(`Target branch missing on the remote: ${missingBranches.join(', ')}`)
     }
 
-    const tracker = await GitHubTracker.connect({ directory })
+    // Until a run takes over, a wait for GitHub shows in the menu.
+    const warn = (text: string) => dialog.warn(text)
+    const tracker = await GitHubTracker.connect({ directory, warn })
     let sandbox: SrtSandbox | undefined
     if (!config.sandbox.off) {
       const what = missing()

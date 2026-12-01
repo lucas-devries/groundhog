@@ -353,9 +353,11 @@ export function board(options: BoardOptions = {}, plan: Section[] = []) {
     const half = Math.floor(height / 2)
     const head = [header(width, now), '']
     const { graph, staying } = taskGraph(half - head.length - warnings.length, width)
-    // Warnings give way to the cap; only tickets that must stay may exceed it.
+    // Warnings give way to the cap, the oldest first; only tickets that must stay may exceed it.
     const limit = staying ? Math.max(half, head.length + graph.length) : half
-    const top = [...[...head, ...graph, ...warnings].slice(0, limit), rule].slice(
+    const fit = Math.max(0, limit - head.length - graph.length)
+    const newest = warnings.slice(Math.max(0, warnings.length - fit))
+    const top = [...[...head, ...graph, ...newest].slice(0, limit), rule].slice(
       0,
       Math.max(0, height - 2),
     )

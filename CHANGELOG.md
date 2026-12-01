@@ -6,6 +6,7 @@ All notable changes to groundhog. The format follows [Keep a Changelog](https://
 
 ### Changed
 
+- **`gh` calls bridge a long outage and rate limits.** A call that fails on a network error, a 5xx or a rate limit is retried with a pause that doubles from 5 seconds up to 5 minutes, for at most 30 minutes in total. From the second retry on, a warning on the board and in the log names the call and the pause. Creating a comment or a PR is retried only if the request never reached GitHub, so neither is created twice. On a full board, the oldest warnings now give way to the newest.
 - **A run halts on an unexpected error.** A failing `git` or `gh` step no longer crashes the run. It releases the ticket it had taken, skips the finish, and names the error on the screen, in the log and in the summary. Run the same command again to continue.
 - **`halted` in the batch overview.** A run with exit code `1` is now listed as `halted`; `aborted` is left for Ctrl+C.
 - **Attempt separator on the board.** Each attempt starts after an empty line with a bold line across the window that names the ticket, its title and the attempt.
