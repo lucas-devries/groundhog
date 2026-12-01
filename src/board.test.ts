@@ -172,6 +172,34 @@ test('a ticket that failed for good shows its reason and blocks its dependents',
   ])
 })
 
+test('the transcript shows the push and how each ticket ended', () => {
+  const run: Event[] = [started, graph(ticket(27), ticket(28))]
+  /** Reports one more event and reads the last transcript line from the screen. */
+  const lastLineAfter = (e: Event, width = 60) => {
+    run.push(e)
+    // Between the rule below the task-graph and the one above the footer.
+    return screen(run, width).slice(5, -2).findLast(Boolean)
+  }
+
+  expect(lastLineAfter({ type: 'push', branch: 'spec/25', commit: 'abc1234def', time: 0 })).toBe(
+    '  ↑ spec/25 pushed: abc1234',
+  )
+  expect(
+    lastLineAfter({ type: 'ticket-done', ticket: 27, commit: 'abc1234def', attempts: 2, time: 0 }),
+  ).toBe('✔ #27 done in attempt 2 · commit abc1234')
+  const failed: Event = {
+    type: 'ticket-failed',
+    ticket: 28,
+    attempts: 3,
+    verification: 'Check: npm test',
+    time: 0,
+  }
+  // Wide enough that the line is not truncated.
+  expect(lastLineAfter(failed, 100)).toBe(
+    '✘ #28 failed for good after 3 attempts (red: Check: npm test) → ready-for-human',
+  )
+})
+
 /** The task-graph lines of the top, between the header and the rule. */
 const graphLines = (s: string[]) => s.slice(2, s.indexOf(rule))
 /** Tickets 1 to `count`, the ones in `closed` already done. */
@@ -570,7 +598,7 @@ test('in a batch one board shows every spec with its tickets and keeps them from
     { type: 'attempt-started', ticket: 32, attempt: 1, of: 3, time: 0 },
   ] as Event[])
     b.report(e)
-  expect(b.screen(80, 20).slice(0, 13)).toEqual([
+  expect(b.screen(80, 20).slice(0, 14)).toEqual([
     'groundhog 1.2.3 · Spec #31 (2/2) · target branch main · finish PR',
     '',
     'Spec #25',
@@ -582,6 +610,7 @@ test('in a batch one board shows every spec with its tickets and keeps them from
     '─'.repeat(80),
     '━━ Spec #25',
     '━━ #27',
+    '✔ #27 done · commit abc',
     '━━ Spec #31',
     '━━ #32',
   ])
