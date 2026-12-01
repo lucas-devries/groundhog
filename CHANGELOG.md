@@ -4,6 +4,12 @@ All notable changes to groundhog. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-01
+
+### Changed
+
+- **The groundhog sits on the board.** It stands in the top right corner, beside the header and the task-graph, for the whole run, in a window of at least 70 columns and 10 rows. The start no longer shows it.
+
 ## [0.3.0] - 2026-12-01
 
 ### Added
@@ -82,6 +88,7 @@ The first release: a local CLI that works through the tickets of a spec in GitHu
 - Board and transcript in the terminal, continuous output in pipes, a summary as a comment on the spec and a log of every run under `.git/groundhog/runs/`.
 - Usage limits are waited out without using up an attempt. Ctrl+C twice aborts cleanly, and running the same command again resumes.
 
+[0.3.1]: https://github.com/lucas-devries/groundhog/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/lucas-devries/groundhog/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/lucas-devries/groundhog/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/lucas-devries/groundhog/releases/tag/v0.1.0

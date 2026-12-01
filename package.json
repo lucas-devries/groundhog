@@ -1,6 +1,6 @@
 {
   "name": "groundhog-cli",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Hand over a spec, walk away: works through the tickets of a GitHub spec with Claude Code, verifies every result itself and lands one commit per ticket.",
   "keywords": [
     "claude-code",
