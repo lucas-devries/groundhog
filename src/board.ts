@@ -1,4 +1,6 @@
+import { stripVTControlCharacters } from 'node:util'
 import stringWidth from 'fast-string-width'
+import { wrapAnsi } from 'fast-wrap-ansi'
 import { FINISH } from './choice.ts'
 import { type Clock, MINUTE, systemClock } from './clock.ts'
 import {
@@ -21,8 +23,17 @@ import {
 
 export type BoardOptions = Omit<DisplayOptions, 'width'>
 
-/** A transcript line; a separator is padded to the width of the window when drawn. */
+/**
+ * A logical line of the transcript; it is wrapped to the width of the window when drawn, and the
+ * last row of a separator is padded to that width.
+ */
 type Line = string | { separator: string }
+
+/** A row of the transcript: of its logical line `line`, the one at `row`, both counted from 0. */
+interface Place {
+  line: number
+  row: number
+}
 
 /** A spec of a batch with its tickets as the tracker showed them before its run. */
 export interface Section {
@@ -32,6 +43,15 @@ export interface Section {
 
 /** How many transcript lines the board keeps at most; the log keeps all of them. */
 const TRANSCRIPT_MAX = 10_000
+
+/** Rows one logical line takes at most. */
+const ROWS_MAX = 6
+
+/**
+ * What a line starts with, and its further rows are indented under: spaces and markers, or the
+ * line number of a diff.
+ */
+const PREFIX = /^ *(?:\d+ (?:[+-] | {2}) *|(?:(?:━━|[⏺⎿│✘✔⚠⛔⏸↑↳■▶]) +)*)/
 
 const CTRL_C = 0x03
 
@@ -79,7 +99,7 @@ const SCROLL_INPUT = /\x1b(?:[[O]([ABHF])|\[([145678])~)/g
  */
 export function board(options: BoardOptions = {}, plan: Section[] = []) {
   const s = style(options.color ?? false)
-  // Untruncated; truncation happens only when drawing, to the width the window has right now.
+  // Logical lines: they are wrapped or cut only when drawn, to the width the window has then.
   let lines = display({ ...options, width: Number.POSITIVE_INFINITY })
   /** The place of the next run in its batch, and that of the run the header shows. */
   let nextPosition = options.position
@@ -96,12 +116,13 @@ export function board(options: BoardOptions = {}, plan: Section[] = []) {
   }
   const warnings: string[] = []
   const transcript: Line[] = []
-  /** Transcript line at the top while scrolled up; `undefined` follows the live end. */
-  let anchor: number | undefined
-  /** Lines appended since the transcript was scrolled up. */
+  /** Row at the top while scrolled up; `undefined` follows the live end. */
+  let anchor: Place | undefined
+  /** Logical lines appended since the transcript was scrolled up. */
   let unseen = 0
-  /** Height of the transcript as `screen` drew it last. */
+  /** Height of the transcript and width of the window as `screen` drew them last. */
   let room = 0
+  let columns = 80
   /** The ticket the current run took last, which the footer shows. */
   let taken: number | undefined
   /** How the batch ended; set once it is over. */
@@ -114,7 +135,8 @@ export function board(options: BoardOptions = {}, plan: Section[] = []) {
     if (anchor === undefined) return
     unseen += added.length
     // The anchor moves along with its line; once that is dropped, it stays at the oldest one.
-    anchor = Math.max(0, anchor - dropped)
+    const line = anchor.line - dropped
+    anchor = line < 0 ? { line: 0, row: 0 } : { line, row: anchor.row }
   }
 
   const report = (e: Event): string[] => {
@@ -162,16 +184,49 @@ export function board(options: BoardOptions = {}, plan: Section[] = []) {
     return added
   }
 
-  /** Top line of the transcript at the live end. */
-  const liveTop = () => Math.max(0, transcript.length - room)
+  /** The rows of a transcript line as it is drawn in the window; none beyond the last line. */
+  const rowsOf = (index: number): string[] => {
+    const line = transcript[index]
+    if (line === undefined) return []
+    if (typeof line === 'string') return wrap(line, columns)
+    const rows = wrap(line.separator.trimEnd(), columns)
+    const last = rows.pop() as string
+    const fill = columns - stringWidth(last) - 1
+    // Nothing follows the `…` of a separator that is longer than a line may be.
+    const unpadded = fill < 0 || last.endsWith('…')
+    return [...rows, unpadded ? last : `${last} ${'━'.repeat(fill)}`].map(s.bold)
+  }
 
-  /** Moves the transcript by `by` lines, negative upwards. */
+  /** Top row of the transcript at the live end. */
+  const liveTop = (): Place => {
+    let line = transcript.length
+    let rows = 0
+    while (line > 0 && rows < room) rows += rowsOf(--line).length
+    return { line, row: Math.max(0, rows - room) }
+  }
+
+  /** A place at the width of the window now, where its line may take fewer rows than before. */
+  const atWidth = ({ line, row }: Place): Place => ({
+    line,
+    row: Math.max(0, Math.min(row, rowsOf(line).length - 1)),
+  })
+
+  /** Moves the transcript by `by` rows, negative upwards. */
   const scroll = (by: number) => {
     const live = liveTop()
-    const to = Math.max(0, (anchor ?? live) + by)
+    let { line, row } = atWidth(anchor ?? live)
+    if (by === -Infinity) line = row = 0
+    else if (by === Infinity) ({ line, row } = live)
+    else {
+      row += by
+      while (row < 0 && line > 0) row += rowsOf(--line).length
+      row = Math.max(0, row)
+      while (line < live.line && row >= rowsOf(line).length) row -= rowsOf(line++).length
+    }
+    const atEnd = line > live.line || (line === live.line && row >= live.row)
     // The end is reached downwards, or in any direction once the whole transcript fits.
-    const follow = to >= live && (by > 0 || live === 0)
-    anchor = follow ? undefined : to
+    const follow = atEnd && (by > 0 || (live.line === 0 && live.row === 0))
+    anchor = follow ? undefined : { line, row }
     if (follow) unseen = 0
   }
 
@@ -266,13 +321,6 @@ export function board(options: BoardOptions = {}, plan: Section[] = []) {
     return s.bold(`${shown}${' '.repeat(Math.max(1, space))}${right}`)
   }
 
-  /** A transcript line as it is drawn in a window of `width` cells. */
-  const drawn = (line: Line, width: number) => {
-    if (typeof line === 'string') return line
-    const fill = Math.max(0, width - stringWidth(line.separator))
-    return s.bold(`${line.separator}${'━'.repeat(fill)}`)
-  }
-
   /**
    * The ticket, its attempt from the second on, and its minutes; they stop with the end of the
    * ticket or of its run.
@@ -312,8 +360,12 @@ export function board(options: BoardOptions = {}, plan: Section[] = []) {
       Math.max(0, height - 2),
     )
     room = Math.max(0, height - 2 - top.length)
-    const from = anchor ?? liveTop()
-    const middle = transcript.slice(from, from + room).map((l) => drawn(l, width))
+    columns = width
+    const from = atWidth(anchor ?? liveTop())
+    const middle: string[] = []
+    for (let line = from.line; line < transcript.length && middle.length < room; line++)
+      middle.push(...rowsOf(line).slice(line === from.line ? from.row : 0))
+    middle.length = Math.min(middle.length, room)
     while (middle.length < room) middle.push('')
     return [...top, ...middle, rule, footer(width, now)].map((l) => truncate(l, width))
   }
@@ -403,6 +455,10 @@ function before(t: GraphTicket, s: ReturnType<typeof style>): StateView {
   }
 }
 
+/** An ANSI colour sequence, captured, so that `split` keeps it. */
+// biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI colour sequences
+const COLOR = /(\x1b\[[\d;]*m)/
+
 const graphemeSegmenter = new Intl.Segmenter()
 
 /** Cuts a line to `width` terminal cells without cutting a character or a colour sequence. */
@@ -411,25 +467,85 @@ function truncate(line: string, width: number): string {
   if (stringWidth(l) <= width) return l
   let rest = width - 1
   let out = ''
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI colour sequences
-  for (const part of l.split(/(\x1b\[[\d;]*m)/)) {
-    if (part.startsWith('\x1b')) out += part
-    else {
-      // By grapheme: a cut by code point would take a flag or a joined emoji apart.
-      for (const { segment } of graphemeSegmenter.segment(part)) {
-        if (rest < 0) break
-        const cells = stringWidth(segment)
-        if (cells <= rest) {
-          out += segment
-          rest -= cells
-        } else {
-          out += '…'
-          rest = -1
-        }
+  for (const { text, color } of pieces(l)) {
+    if (color) out += text
+    else if (rest >= 0) {
+      const cells = stringWidth(text)
+      if (cells <= rest) {
+        out += text
+        rest -= cells
+      } else {
+        out += '…'
+        rest = -1
       }
     }
   }
   return out
+}
+
+/**
+ * A line as the colour sequences and characters it may be cut between. By grapheme: a cut by code
+ * point would take a flag or a joined emoji apart.
+ */
+function* pieces(line: string): Generator<{ text: string; color: boolean }> {
+  for (const [i, part] of line.split(COLOR).entries()) {
+    // `split` puts the captured colour sequences at the odd places.
+    if (i % 2) yield { text: part, color: true }
+    else
+      for (const { segment } of graphemeSegmenter.segment(part))
+        yield { text: segment, color: false }
+  }
+}
+
+/**
+ * Breaks a line into rows of at most `width` terminal cells, between words where possible. Further
+ * rows are indented under the beginning of the line, by half the width at most. A line of more
+ * than `ROWS_MAX` rows ends in `…`. Every row carries its own colours.
+ */
+function wrap(line: string, width: number): string[] {
+  // More than this can never be seen; a minified line of any length would slow down every draw.
+  const l = truncate(line, width * (ROWS_MAX + 1))
+  if (stringWidth(l) <= width) return [l]
+  let prefix = PREFIX.exec(stripVTControlCharacters(l))?.[0] ?? ''
+  while (stringWidth(prefix) > width / 2) prefix = prefix.slice(0, -1)
+  /** The prefix as it stands in `l`, with the colour sequences between its characters. */
+  const head = new RegExp(`^(?:(?:${COLOR.source})*[^\\x1b]){${prefix.length}}`).exec(l)?.[0] ?? ''
+  const indent = stringWidth(prefix)
+  // `wrapAnsi` breaks between words only: its own break inside a word takes emoji apart.
+  const body = wrapAnsi(l.slice(head.length), width - indent, { hard: false })
+    .split('\n')
+    .flatMap((row) => breakWord(row, width - indent))
+  const rows = body.map((row, i) => `${i === 0 ? head : ' '.repeat(indent)}${row}`)
+  if (rows.length > ROWS_MAX) {
+    rows.length = ROWS_MAX
+    rows.push(truncate(`${rows.pop()}…`, width))
+  }
+  /** The colour sequences in effect at the start of a row. */
+  let colors = ''
+  return rows.map((row) => {
+    const start = colors
+    for (const [i, code] of row.split(COLOR).entries())
+      if (i % 2) colors = code === '\x1b[0m' ? '' : colors + code
+    return `${start}${row}${colors ? '\x1b[0m' : ''}`
+  })
+}
+
+/** Breaks a word that is wider than `width` into rows, without cutting a character in half. */
+function breakWord(word: string, width: number): string[] {
+  const rows: string[] = []
+  let row = ''
+  let used = 0
+  for (const { text, color } of pieces(word)) {
+    const cells = color ? 0 : stringWidth(text)
+    if (used > 0 && used + cells > width) {
+      rows.push(row)
+      row = ''
+      used = 0
+    }
+    row += text
+    used += cells
+  }
+  return [...rows, row]
 }
 
 /**

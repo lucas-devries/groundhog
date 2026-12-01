@@ -1,4 +1,0 @@
-{
-  // Declared ahead of the board's line wrapping (#69), which imports it. Remove this entry then.
-  "ignoreDependencies": ["fast-wrap-ansi"]
-}

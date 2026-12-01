@@ -327,7 +327,7 @@ test('each attempt starts below an empty line with a separator that names ticket
   ])
 })
 
-test.each(['漢', '🎉'])('the separator is padded and cut in terminal cells: title of %s', (c) => {
+test.each(['漢', '🎉'])('the separator wraps and is padded in terminal cells: title of %s', (c) => {
   const run: Event[] = [
     started,
     graph(ticket(27, { title: c.repeat(5) })),
@@ -335,7 +335,7 @@ test.each(['漢', '🎉'])('the separator is padded and cut in terminal cells: t
   ]
   // 7 cells before the title, 10 for the title, 15 behind it.
   expect(screen(run, 40)[5]).toBe(`━━ #27 ${c.repeat(5)} · attempt 1/3 ${'━'.repeat(8)}`)
-  expect(screen(run, 16)[5]).toBe(`━━ #27 ${c.repeat(4)}…`)
+  expect(screen(run, 16).slice(5, 8)).toEqual(['━━ #27', `   ${c.repeat(5)} ·`, '   attempt 1/3 ━'])
 })
 
 test('a separator follows the width of the window, and has no gap for a missing title', () => {
@@ -344,6 +344,19 @@ test('a separator follows the width of the window, and has no gap for a missing 
   b.report({ type: 'attempt-started', ticket: 27, attempt: 1, of: 3, time: 0 })
   for (const width of [40, 30])
     expect(b.screen(width, 14, NOW)).toContain(separator('#27 · attempt 1/3', width))
+})
+
+test('a separator longer than 6 rows ends in …, with nothing padded behind it', () => {
+  const s = screen(
+    [
+      started,
+      graph(ticket(27, { title: 'word '.repeat(30) })),
+      { type: 'attempt-started', ticket: 27, attempt: 1, of: 3, time: 0 },
+    ],
+    14,
+    20,
+  )
+  expect(s.filter((l) => l.endsWith('…') && l.startsWith('   word'))).toEqual(['   word word…'])
 })
 
 test('empty lines set apart the transcript, also right below the separator of an attempt', () => {
@@ -368,16 +381,23 @@ test('empty lines set apart the transcript, also right below the separator of an
   ])
 })
 
-test('a long text line is truncated, and its empty line scrolls like any other line', () => {
-  const b = board()
-  b.report(started)
-  for (const text of ['one', 'two', 'x'.repeat(100)]) b.report(assistant(27, text))
-  /** The transcript of a window with room for three of its lines. */
-  const shown = () => b.screen(40, 8, NOW).slice(3, 6)
-
-  expect(shown()).toEqual(['⏺ two', '', `⏺ ${'x'.repeat(37)}…`])
-  b.input(KEY.up)
-  expect(shown()).toEqual(['', '⏺ two', ''])
+test('a line wider than the window wraps, its further rows indented under its beginning', () => {
+  const s = screen(
+    [
+      started,
+      assistant(27, 'Tests are green. I will commit and then start the code review.'),
+      subagentCall(27, 'npm test -- --reporter verbose theme'),
+    ],
+    30,
+  )
+  expect(s.slice(3, 9)).toEqual([
+    '',
+    '⏺ Tests are green. I will',
+    '  commit and then start the',
+    '  code review.',
+    '  ↳ Subagent · ⏺ Bash npm test',
+    '    -- --reporter verbose',
+  ])
 })
 
 test('the transcript shows the push and how each ticket ended', () => {
@@ -439,7 +459,8 @@ test('the lines of a tool result stand below each other under their call', () =>
   const output = recording
     .split('\n')
     .map((line): Event => ({ type: 'session-output', ticket: 27, session: 1, line, time: 0 }))
-  const s = screen([started, ...output], 100, 200)
+  // Wide enough that the call stays one row.
+  const s = screen([started, ...output], 200, 200)
 
   const call = s.findIndex((l) => l.startsWith('⏺ Bash node --test'))
   expect(s.slice(call + 1, call + 6)).toEqual([
@@ -563,7 +584,7 @@ test('warnings of the engine stand above the transcript', () => {
   expect(s.slice(3, 5)).toEqual(['⚠ Comment on #27 failed: offline', rule])
 })
 
-test('overlong lines are truncated, the transcript shows its end, the screen always has exactly the height', () => {
+test('the transcript shows its end, the screen always fits the window exactly', () => {
   const long = 'x'.repeat(100)
   const lines = Array.from({ length: 20 }, (_, i) => subagentCall(27, `line ${i + 1}`))
   const run: Event[] = [
@@ -581,10 +602,10 @@ test('overlong lines are truncated, the transcript shows its end, the screen alw
   expect(s).toHaveLength(10)
   expect(s.every((l) => l.length <= 40)).toBe(true)
   expect(s.slice(4, 9)).toEqual([
-    subagentLine('line 18'),
-    subagentLine('line 19'),
-    subagentLine('line 20'),
-    subagentLine(`${'x'.repeat(17)}…`),
+    '  ↳ Subagent · ⏺ Bash',
+    `    ${'x'.repeat(36)}`,
+    `    ${'x'.repeat(36)}`,
+    `    ${'x'.repeat(28)}`,
     '─'.repeat(40),
   ])
 
@@ -592,21 +613,118 @@ test('overlong lines are truncated, the transcript shows its end, the screen alw
   expect(b.screen(18, 3, NOW)).toEqual(['gro… 0/1 done · 0m', '─'.repeat(18), '#27 · 0m  ^C abort'])
 })
 
-// The call's prefix takes 22 cells; each of these characters takes 2.
+// 33 cells are left behind the hanging indent: 16 characters of 2 cells, and one cell stays empty.
 test.each([
-  { what: 'double-width characters that fit', argument: '漢'.repeat(8), shown: '漢'.repeat(8) },
-  { what: 'double-width characters', argument: '漢'.repeat(9), shown: `${'漢'.repeat(7)}…` },
-  { what: 'emoji', argument: '🎉'.repeat(9), shown: `${'🎉'.repeat(7)}…` },
+  { what: 'double-width characters', c: '漢' },
+  { what: 'emoji', c: '🎉' },
+  { what: 'emoji of several code points', c: '👨‍👩‍👧' },
+  { what: 'flags', c: '🇩🇪' },
+  { what: 'emoji with a variation selector', c: '❤️' },
+])('a long word wraps in terminal cells without cutting a character: $what', ({ c }) => {
+  const s = screen([started, subagentCall(27, c.repeat(20))], 37)
+  expect(s.slice(3, 7)).toEqual([
+    '  ↳ Subagent · ⏺ Bash',
+    `    ${c.repeat(16)}`,
+    `    ${c.repeat(4)}`,
+    '',
+  ])
+})
+
+test.each(['漢', '🎉'])('words of %s wrap between them, measured in cells', (c) => {
+  // 18 cells behind the marker: two words of 8 cells and the space between them take 17.
+  const word = c.repeat(4)
+  const s = screen([started, assistant(27, `${word} ${word} ${word}`)], 20)
+  expect(s.slice(3, 7)).toEqual(['', `⏺ ${word} ${word}`, `  ${word}`, ''])
+})
+
+test.each([
   {
-    what: 'emoji of several code points',
-    argument: '👨‍👩‍👧'.repeat(9),
-    shown: `${'👨‍👩‍👧'.repeat(7)}…`,
+    what: 'an indented line of text',
+    text: 'Run:\n  npm test -- theme',
+    rows: ['    npm test --', '    theme'],
   },
-  { what: 'flags', argument: '🇩🇪'.repeat(9), shown: `${'🇩🇪'.repeat(7)}…` },
-  { what: 'emoji with a variation selector', argument: '❤️'.repeat(9), shown: `${'❤️'.repeat(7)}…` },
-])('a line is measured and cut in terminal cells: $what', ({ argument, shown }) => {
-  const s = screen([started, subagentCall(27, argument)], 38)
-  expect(s).toContain(subagentLine(shown))
+  { what: 'a list item', text: 'Open:\n- the board test', rows: ['  - the board', '  test'] },
+])('further rows start under the beginning of $what', ({ text, rows }) => {
+  expect(screen([started, assistant(27, text)], 16).slice(5, 7)).toEqual(rows)
+})
+
+test.each([
+  {
+    what: 'a block',
+    event: {
+      type: 'session-finished',
+      ticket: 27,
+      session: 1,
+      attempt: 1,
+      success: false,
+      blocks: [{ tool: 'Bash', command: 'curl example.com', reason: 'refused' }],
+      time: 0,
+    },
+    rows: ['  ⛔ Block: Bash curl', '     example.com'],
+  },
+  {
+    what: 'the line number of a diff',
+    event: {
+      type: 'session-output',
+      ticket: 27,
+      session: 1,
+      line: JSON.stringify({
+        type: 'user',
+        message: { content: [{ type: 'tool_result', content: '' }] },
+        tool_use_result: {
+          filePath: 'a.txt',
+          structuredPatch: [{ oldStart: 1, newStart: 1, lines: ['+return the saved theme'] }],
+        },
+      }),
+      time: 0,
+    },
+    rows: ['       1 + return the', '           saved theme'],
+  },
+] as { what: string; event: Event; rows: string[] }[])(
+  'further rows start behind the mark of $what',
+  ({ event, rows }) => {
+    const s = screen([started, event], 22)
+    const first = s.indexOf(rows[0] as string)
+    expect(s.slice(first, first + 2)).toEqual(rows)
+  },
+)
+
+test('one line takes at most 6 rows, the last of them ending in …', () => {
+  const transcript = (text: string) => screen([started, assistant(27, text)], 12, 16).slice(3, 11)
+  // 10 cells behind the marker: 60 characters just fit.
+  const row = `  ${'x'.repeat(10)}`
+  const full = ['', `⏺ ${'x'.repeat(10)}`, row, row, row, row]
+  expect(transcript('x'.repeat(60))).toEqual([...full, row, ''])
+  for (const length of [61, 100_000])
+    expect(transcript('x'.repeat(length))).toEqual([...full, `  ${'x'.repeat(9)}…`, ''])
+  // Also where the sixth row would not be full.
+  expect(transcript('words '.repeat(20))).toEqual([
+    '',
+    '⏺ words',
+    ...Array<string>(4).fill('  words'),
+    '  words…',
+    '',
+  ])
+})
+
+test('resizing the window reflows the transcript', () => {
+  const b = board()
+  b.report(started)
+  b.report(assistant(27, 'Tests are green. I will commit.'))
+  const rows = (width: number) => b.screen(width, 14, NOW).slice(3, 7)
+  expect(rows(19)).toEqual(['', '⏺ Tests are green.', '  I will commit.', ''])
+  expect(rows(40)).toEqual(['', '⏺ Tests are green. I will commit.', '', ''])
+  expect(rows(14)).toEqual(['', '⏺ Tests are', '  green. I', '  will commit.'])
+})
+
+test('with colours, every row of a wrapped line carries its colour', () => {
+  const b = board({ color: true })
+  b.report(started)
+  b.report({ type: 'push', branch: 'spec/25-theme', commit: 'abc1234def', time: 0 })
+  expect(b.screen(24, 14, NOW).slice(3, 5)).toEqual([
+    '\x1b[2m  ↑ spec/25-theme\x1b[0m',
+    '\x1b[2m    pushed: abc1234\x1b[0m',
+  ])
 })
 
 test('the board holds the last 10,000 transcript lines and drops older ones', () => {
@@ -664,6 +782,70 @@ test('↑ and ↓ scroll the transcript by one line; the top of the board stays'
   expect(view().slice(0, 4)).toEqual(top)
   b.input(KEY.down)
   expect(shown()).toEqual([16, 17, 18, 19])
+})
+
+/**
+ * A board with a short line, one that takes four rows and another short one, in a window of 12 × 8
+ * with room for three rows of the transcript.
+ */
+function wrapped() {
+  const b = board()
+  b.report(started)
+  for (const text of ['one', 'aaaaaaaaaa bbbbbbbbbb cccccccccc dddddddddd', 'two'])
+    b.report(assistant(27, text))
+  const shown = (width = 12) => b.screen(width, 8, NOW).slice(3, 6)
+  shown()
+  return { b, shown }
+}
+
+test('scrolling moves by rows, also through a wrapped line', () => {
+  const { b, shown } = wrapped()
+  expect(shown()).toEqual(['  dddddddddd', '', '⏺ two'])
+  b.input(KEY.up)
+  expect(shown()).toEqual(['  cccccccccc', '  dddddddddd', ''])
+  b.input(KEY.up + KEY.up)
+  expect(shown()).toEqual(['⏺ aaaaaaaaaa', '  bbbbbbbbbb', '  cccccccccc'])
+  b.input(KEY.up)
+  expect(shown()).toEqual(['', '⏺ aaaaaaaaaa', '  bbbbbbbbbb'])
+  b.input(KEY.down + KEY.down)
+  expect(shown()).toEqual(['  bbbbbbbbbb', '  cccccccccc', '  dddddddddd'])
+  // A page is the height of the transcript minus one row.
+  b.input(KEY.pageUp)
+  expect(shown()).toEqual(['', '⏺ aaaaaaaaaa', '  bbbbbbbbbb'])
+  b.input(KEY.pageDown)
+  expect(shown()).toEqual(['  bbbbbbbbbb', '  cccccccccc', '  dddddddddd'])
+  b.input(KEY.home)
+  expect(shown()).toEqual(['', '⏺ one', ''])
+  b.input(KEY.end)
+  expect(shown()).toEqual(['  dddddddddd', '', '⏺ two'])
+})
+
+test('a place inside a wrapped line survives new lines and a resize; the count is one of lines', () => {
+  const { b, shown } = wrapped()
+  b.input(KEY.up + KEY.up + KEY.up)
+  const kept = ['⏺ aaaaaaaaaa', '  bbbbbbbbbb', '  cccccccccc']
+  b.input(KEY.down)
+  expect(shown()).toEqual(['  bbbbbbbbbb', '  cccccccccc', '  dddddddddd'])
+  // An empty line and a text of two rows: two new lines.
+  b.report(assistant(27, 'eeeeeeeeee ffffffffff'))
+  expect(shown()).toEqual(['  bbbbbbbbbb', '  cccccccccc', '  dddddddddd'])
+  expect(b.screen(60, 8, NOW).at(-1)).toContain('↓ 2 new lines')
+  // Wide enough for two words per row: the second row of the same line is on top.
+  expect(shown(23)).toEqual(['  cccccccccc dddddddddd', '', '⏺ two'])
+  // So wide that the line takes one row: it is on top.
+  expect(shown(60)).toEqual(['⏺ aaaaaaaaaa bbbbbbbbbb cccccccccc dddddddddd', '', '⏺ two'])
+  expect(shown()).toEqual(['  bbbbbbbbbb', '  cccccccccc', '  dddddddddd'])
+  b.input(KEY.up)
+  expect(shown()).toEqual(kept)
+})
+
+test('after a resize that took rows away, one key still moves by one row', () => {
+  const { b, shown } = wrapped()
+  b.input(KEY.up + KEY.up)
+  expect(shown()).toEqual(['  bbbbbbbbbb', '  cccccccccc', '  dddddddddd'])
+  shown(60)
+  b.input(KEY.up)
+  expect(shown(60)[1]).toBe('⏺ aaaaaaaaaa bbbbbbbbbb cccccccccc dddddddddd')
 })
 
 test('PgUp and PgDn page by the transcript height minus one, Home and End jump to the ends', () => {
@@ -791,6 +973,24 @@ test('dropping old lines at the limit while scrolled up keeps the visible text w
   // The visible lines themselves are dropped: the oldest ones left take their place.
   say(5)
   expect(shown()).toEqual([10, 11, 12, 13])
+})
+
+test('dropping old lines at the limit keeps a place inside a wrapped line', () => {
+  const b = board()
+  b.report(started)
+  b.report(subagentCall(27, 'first'))
+  b.report(subagentCall(27, 'x'.repeat(100)))
+  for (let i = 1; i <= 9_998; i++) b.report(subagentCall(27, `line ${i}`))
+  const shown = () => b.screen(40, 8, NOW).slice(3, 6)
+  shown()
+  b.input(KEY.home + KEY.down + KEY.down + KEY.down)
+  const kept = [`    ${'x'.repeat(36)}`, `    ${'x'.repeat(28)}`, '  ↳ Subagent · ⏺ Bash line 1']
+  expect(shown()).toEqual(kept)
+  b.report(subagentCall(27, 'one more'))
+  expect(shown()).toEqual(kept)
+  // The wrapped line is dropped: the oldest one left takes its place, from its first row.
+  b.report(subagentCall(27, 'and another'))
+  expect(shown()[0]).toBe('  ↳ Subagent · ⏺ Bash line 1')
 })
 
 test('with colours, truncation is ANSI-safe', () => {

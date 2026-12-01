@@ -13,13 +13,14 @@ All notable changes to groundhog. The format follows [Keep a Changelog](https://
 - **Red check output in the transcript.** Below its line, a red check shows the last 8 lines of its output that are not empty, and counts the ones before them. Green verifications no longer take a line each: after the attempt, one line says how many were green.
 - **Tool results on separate lines.** The transcript shows the first 3 lines of a tool result that are not empty, below each other, and counts the rest (`… +N lines`). A failed result is red on all of them.
 - **Ticket end and push on the board.** The transcript shows each push, and how each ticket ended: done with its commit, or failed for good with the red verification.
+- **Long lines wrap on the board.** A transcript line wider than the window wraps instead of being cut, with further rows indented under its beginning, and reflows when you resize the window. One line takes at most 6 rows, the last of which then ends in `…`. Scrolling moves by rows, also through a wrapped line; the footer still counts new lines, not rows.
 - **Task-graph in columns.** Each ticket line of the board has the mark and number on the left, then the title, and the state right-aligned. In a narrow window the title is cut before the state. The states are worded shorter, such as `attempt 2/3`.
 - **The board stays after the batch.** The closing lines of every run and the overview of the batch come at the end of the transcript, and the footer names the outcome. Leave the board with `q`, Esc or Ctrl+C. The closing lines then appear on the normal screen as before. Between the specs of a batch, the board no longer closes and reopens.
 - **Herdr shows the end of a run.** The pane reports `idle` with the outcome (done, ready-for-human, halted, conflict or aborted) at the end of each run, which Herdr shows as Done. On a board, groundhog leaves the agent list only when you quit it. In hc, a halted run or a merge conflict now reports `error` instead of `done`.
 
 ### Fixed
 
-- **Wide characters on the board.** The board measures lines in terminal cells, so a line with Chinese, Japanese or emoji is cut to the width of the window without cutting a character in half.
+- **Wide characters on the board.** The board measures lines in terminal cells, so a line with Chinese, Japanese or emoji is wrapped or cut to the width of the window without cutting a character in half.
 - **Last column of the board.** The `…` of a cut line shows again, and the rules reach the edge of the window.
 - **Selecting text on the board.** The board no longer captures the mouse, so you can select and copy text as in any other program. The mouse wheel still scrolls the transcript, in terminals with alternate scroll mode.
 - **A terminal that is gone.** A failing write, for example after a dropped ssh connection or into a closed pipe, no longer crashes groundhog. It stops writing and goes on.
