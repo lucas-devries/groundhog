@@ -2,7 +2,7 @@ import type { Agent } from './agent.ts'
 import { type Choice, integrationBranch } from './choice.ts'
 import { type Clock, MINUTE } from './clock.ts'
 import { DEFAULT_ATTEMPTS } from './config.ts'
-import { git } from './git.ts'
+import { git, gitNetwork } from './git.ts'
 import {
   type CommandOutput,
   type Event,
@@ -96,6 +96,11 @@ export async function driveRun(input: RunInput): Promise<RunResult> {
       report({ type: 'warning', text: `${what} failed: ${messageOf(error)}` })
     }
   }
+  /** How the network calls of `git` wait and what they report meanwhile. */
+  const retries = {
+    wait: (ms: number) => clock.wait(ms),
+    warn: (text: string) => report({ type: 'warning', text }),
+  }
   /** A failed comment only warns; the run goes on. */
   const comment = (issue: number, text: string) =>
     orWarn(`Comment on #${issue}`, () => tracker.comment(issue, text))
@@ -123,13 +128,14 @@ export async function driveRun(input: RunInput): Promise<RunResult> {
   /** The regular course of the run; whatever it throws halts the run. */
   const regularRun = async (): Promise<RunResult> => {
     const setup = input.setup ?? []
-    const prepared = prepareWorktree({
+    const prepared = await prepareWorktree({
       clone: input.directory,
       path: worktree,
       spec,
       targetBranch: choice.targetBranch,
       hasSetup: setup.length > 0,
-      warn: (text) => report({ type: 'warning', text }),
+      retries,
+      warn: retries.warn,
     })
 
     /** Orderly abort between two tickets: discard what lies around. */
@@ -163,6 +169,7 @@ export async function driveRun(input: RunInput): Promise<RunResult> {
       report,
       filter,
       comment,
+      retries,
       discard: prepared.discard,
     }
 
@@ -186,12 +193,8 @@ export async function driveRun(input: RunInput): Promise<RunResult> {
         .filter((t) => t.state === 'workable')
         .sort((a, b) => a.number - b.number)[0]
       if (!ticket) {
-        const finish = await doFinish(
-          input,
-          graph.every((t) => !t.open),
-          comment,
-          report,
-        )
+        const allClosed = graph.every((t) => !t.open)
+        const finish = await doFinish(input, allClosed, { comment, report, retries })
         // The spec is done. The branches stay; a conflict is resolved in the human's own directory.
         if (finish.type !== 'skipped') prepared.remove()
         await end(finish)
@@ -231,15 +234,14 @@ export async function driveRun(input: RunInput): Promise<RunResult> {
 async function doFinish(
   { spec, choice, worktree, tracker }: RunInput,
   allClosed: boolean,
-  comment: (issue: number, text: string) => Promise<void>,
-  report: (e: RunEvent) => void,
+  { comment, report, retries }: Pick<RunContext, 'comment' | 'report' | 'retries'>,
 ): Promise<FinishResult> {
   if (!allClosed) return { type: 'skipped', reason: 'tickets open' }
   const integration = integrationBranch(spec)
   const target = choice.targetBranch
   switch (choice.finish) {
     case 'merge': {
-      git(worktree, 'fetch', '-q', 'origin')
+      await gitNetwork(worktree, ['fetch', '-q', 'origin'], retries)
       // The merge happens on a detached HEAD, so the local target branch stays untouched.
       git(worktree, 'checkout', '-q', '--detach', `origin/${target}`)
       try {
@@ -251,7 +253,7 @@ async function doFinish(
         return { type: 'conflict' }
       }
       const commit = git(worktree, 'rev-parse', 'HEAD')
-      git(worktree, 'push', '-q', 'origin', `HEAD:refs/heads/${target}`)
+      await gitNetwork(worktree, ['push', '-q', 'origin', `HEAD:refs/heads/${target}`], retries)
       report({ type: 'push', branch: target, commit })
       git(worktree, 'checkout', '-q', integration)
       await tracker.close(spec)

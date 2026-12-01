@@ -2,7 +2,8 @@ import type { Block, SessionResult } from './agent.ts'
 import { integrationBranch, ticketBranchOf } from './choice.ts'
 import { MINUTE } from './clock.ts'
 import type { RunInput } from './engine.ts'
-import { branchExists, git } from './git.ts'
+import { branchExists, git, gitNetwork } from './git.ts'
+import type { Retries } from './retry.ts'
 import type { CommandOutput, RunEvent, TicketEvent, VerificationResult } from './run-state.ts'
 import { failedComment, truncateFromStart } from './summary.ts'
 import type { Ticket } from './tracker.ts'
@@ -21,6 +22,8 @@ export interface RunContext
   filter: (text: string) => string
   /** A failed comment only warns; it never throws. */
   comment: (issue: number, text: string) => Promise<void>
+  /** How the network calls of `git` wait and report. */
+  retries: Retries
   /** Throws away the work in the worktree. */
   discard: () => void
 }
@@ -80,7 +83,7 @@ export async function ticketFlow(ticket: Ticket, run: RunContext): Promise<Ticke
     if (!(error instanceof Aborted)) throw error
   }
   // Orderly abort: discard the work and release the ticket.
-  drop(flow)
+  await drop(flow)
   await run.tracker.release(ticket.number)
   return { result: 'halted', reason: 'aborted' }
 }
@@ -240,10 +243,10 @@ async function integrate(flow: Flow, attempts: number): Promise<TicketOutcome> {
   }
   git(worktree, 'checkout', '-q', integration)
   git(worktree, 'merge', '-q', '--ff-only', branch)
-  git(worktree, 'push', '-q', 'origin', integration)
+  await gitNetwork(worktree, ['push', '-q', 'origin', integration], run.retries)
   const commit = git(worktree, 'rev-parse', 'HEAD')
   run.report({ type: 'push', branch: integration, commit })
-  deleteBranch(worktree, branch)
+  await deleteBranch(run, branch)
   await run.comment(
     nr,
     `Done: ${commit} in ${integration}, attempt ${attempts} of ${run.maxAttempts}, blocks: ${blocksOf(flow).length}`,
@@ -259,7 +262,7 @@ async function fail(flow: Flow, reds: Red[]): Promise<TicketOutcome> {
   const nr = ticket.number
   const attempts = reds.length
   const { verification = '', output } = reds.at(-1) ?? {}
-  drop(flow)
+  await drop(flow)
   await run.tracker.markFailed(nr)
   await run.tracker.release(nr)
   await run.comment(
@@ -282,17 +285,17 @@ async function fail(flow: Flow, reds: Red[]): Promise<TicketOutcome> {
 }
 
 /** Throws away the ticket's work: the worktree goes back to the integration branch. */
-function drop({ run, branch }: Flow) {
+async function drop({ run, branch }: Flow) {
   run.discard()
   git(run.worktree, 'checkout', '-q', '-f', integrationBranch(run.spec))
-  deleteBranch(run.worktree, branch)
+  await deleteBranch(run, branch)
 }
 
 /** Deletes the ticket branch locally and on the remote, as far as it exists. */
-function deleteBranch(directory: string, branch: string) {
-  if (branchExists(directory, branch)) git(directory, 'branch', '-q', '-D', branch)
-  if (git(directory, 'ls-remote', '--heads', 'origin', branch)) {
-    git(directory, 'push', '-q', 'origin', '--delete', branch)
+async function deleteBranch({ worktree, retries }: RunContext, branch: string) {
+  if (branchExists(worktree, branch)) git(worktree, 'branch', '-q', '-D', branch)
+  if (await gitNetwork(worktree, ['ls-remote', '--heads', 'origin', branch], retries)) {
+    await gitNetwork(worktree, ['push', '-q', 'origin', '--delete', branch], retries)
   }
 }
 

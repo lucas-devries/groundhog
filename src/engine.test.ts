@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
 import { type AgentScript, fakeAgent, type SessionRequest } from './agent.ts'
@@ -540,6 +540,54 @@ test('an unknown folder inside another repo is replaced without touching that re
 
   expect(readFileSync(join(outer, 'README.md'), 'utf8')).toBe('half-finished')
   expect(git(outer, 'branch', '--show-current')).toBe('main')
+})
+
+test('a remote that is unreachable for a while is waited out at every step, with warnings', async () => {
+  const { remote, clone } = throwawayRepo()
+  const cutOff = () => renameSync(remote, `${remote}.away`)
+  let pauses = 0
+  const clock = manualClock()
+  // The third pause of every outage ends it.
+  clock.wait = async () => {
+    if (++pauses % 3 === 0) renameSync(`${remote}.away`, remote)
+  }
+  const tracker = oneTicket()
+  const close = tracker.close.bind(tracker)
+  // The outage before the finish.
+  tracker.close = async (issue) => {
+    if (issue === 2) cutOff()
+    await close(issue)
+  }
+  const events: Event[] = []
+  cutOff()
+
+  const result = await driveRun({
+    spec: 1,
+    choice: { targetBranch: 'main', finish: 'merge' },
+    directory: clone,
+    worktree: worktreeOf(clone),
+    checks: ['true'],
+    tracker,
+    agent: fakeAgent([
+      (request) => {
+        cutOff()
+        return commits(request)
+      },
+    ]),
+    sandbox: passthrough,
+    clock,
+    report: (e) => events.push(e),
+  })
+
+  expect(result.finish).toMatchObject({ type: 'merged' })
+  expect(git(remote, 'log', '--format=%s', 'main')).toContain('Implement ticket 2')
+  const warnings = events.filter((e) => e.type === 'warning').map((w) => w.text)
+  expect(warnings).toEqual(
+    ['fetch', 'push', 'fetch'].flatMap((call) => [
+      `git ${call} failed again, retrying in 10 s`,
+      `git ${call} failed again, retrying in 20 s`,
+    ]),
+  )
 })
 
 /** A tracker step that fails, as on a GitHub outage. */

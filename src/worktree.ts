@@ -3,7 +3,8 @@ import { existsSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { integrationBranch, ticketBranchOf } from './choice.ts'
-import { branchExists, commonDir, git } from './git.ts'
+import { branchExists, commonDir, git, gitNetwork } from './git.ts'
+import type { Retries } from './retry.ts'
 import type { Tracker } from './tracker.ts'
 
 /** The worktree of a run, ready on the integration branch of its spec. */
@@ -58,12 +59,13 @@ export async function checkedOutElsewhere(
  * Creates the worktree at `path` or reuses the one there, without any leftover, and checks out the
  * integration branch: as pushed, otherwise the local one, otherwise new from the target branch.
  */
-export function prepareWorktree({
+export async function prepareWorktree({
   clone,
   path,
   spec,
   targetBranch,
   hasSetup,
+  retries,
   warn,
 }: {
   /** Repo root of the clone. */
@@ -73,8 +75,10 @@ export function prepareWorktree({
   targetBranch: string
   /** The project config has `setup` commands. */
   hasSetup: boolean
+  /** How the fetch waits and reports its retries. */
+  retries: Retries
   warn: (text: string) => void
-}): Worktree {
+}): Promise<Worktree> {
   /**
    * Lies in the worktree's git directory until `setup` has run through. A worktree that still has
    * it (failed removal, abort, crash) is created anew, so that `setup` is never skipped.
@@ -93,7 +97,7 @@ export function prepareWorktree({
     git(path, 'clean', '-q', '-fd')
   }
   discard()
-  git(path, 'fetch', '-q', 'origin')
+  await gitNetwork(path, ['fetch', '-q', 'origin'], retries)
   const integration = integrationBranch(spec)
   if (git(path, 'branch', '-r', '--list', `origin/${integration}`)) {
     // The pushed state is what counts.

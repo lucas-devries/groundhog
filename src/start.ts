@@ -3,7 +3,7 @@ import { accessSync, constants } from 'node:fs'
 import { installedSkills } from './claude.ts'
 import { type Config, readConfig } from './config.ts'
 import { type Choice, FINISH, integrationBranch } from './engine.ts'
-import { commonDir, git } from './git.ts'
+import { commonDir, git, gitNetwork } from './git.ts'
 import { GitHubTracker } from './github.ts'
 import { takeLock } from './lock.ts'
 import { runsFolder } from './log.ts'
@@ -143,7 +143,9 @@ export async function start({
     if (!lock.ok) throw new Abort(lock.message)
     release = lock.release
 
-    git(directory, 'fetch', '-q', '--prune', 'origin')
+    // Until a run takes over, a wait for the remote or for GitHub shows in the menu.
+    const warn = (text: string) => dialog.warn(text)
+    await gitNetwork(directory, ['fetch', '-q', '--prune', 'origin'], { warn })
     // Exactly the names spec and ticket; spec/<n> and ticket/<n> of earlier runs are no obstacle.
     const inTheWay = git(
       directory,
@@ -166,8 +168,6 @@ export async function start({
       throw new Abort(`Target branch missing on the remote: ${missingBranches.join(', ')}`)
     }
 
-    // Until a run takes over, a wait for GitHub shows in the menu.
-    const warn = (text: string) => dialog.warn(text)
     const tracker = await GitHubTracker.connect({ directory, warn })
     let sandbox: SrtSandbox | undefined
     if (!config.sandbox.off) {

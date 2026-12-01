@@ -1,13 +1,6 @@
 import { spawn } from 'node:child_process'
-import { setTimeout } from 'node:timers/promises'
-import { MINUTE } from './clock.ts'
+import { type Retries, retrying } from './retry.ts'
 import { type Pr, READY_FOR_AGENT, READY_FOR_HUMAN, type Ticket, type Tracker } from './tracker.ts'
-
-/** The pause before a retry doubles from the first to the longest one. */
-const FIRST_PAUSE = 5_000
-const LONGEST_PAUSE = 5 * MINUTE
-/** All pauses of one call together; once they are used up, the call fails. */
-const TOTAL_PAUSE = 30 * MINUTE
 
 // ponytail: recognises network errors, 5xx and rate limits by gh's output; an unknown pattern aborts
 // without retry.
@@ -86,13 +79,9 @@ export interface OpenIssue {
   subIssues: number
 }
 
-export interface Connection {
+export interface Connection extends Retries {
   /** Working directory in the clone; `gh` reads the repo from it. */
   directory: string
-  /** Waits between retries. */
-  wait?: (ms: number) => Promise<unknown>
-  /** Gets a line for every retry of a call after its first one. */
-  warn?: (text: string) => void
 }
 
 /** The tracker over GitHub Issues. Everything goes through `gh` as a subprocess; `gh` manages the token. */
@@ -216,26 +205,20 @@ export class GitHubTracker implements Tracker {
  * an error.
  */
 async function gh(
-  { directory, wait = setTimeout, warn }: Connection,
+  { directory, wait, warn }: Connection,
   args: string[],
   { input = '', retryOn = TRANSIENT } = {},
 ): Promise<string> {
-  let waited = 0
-  let pause = FIRST_PAUSE
-  for (let retry = 1; ; retry++, pause = Math.min(2 * pause, LONGEST_PAUSE)) {
-    try {
-      return await ghProcess(directory, args, input)
-    } catch (error) {
-      const stderr = String((error as { stderr?: string }).stderr ?? '').trim()
-      const next = Math.min(pause, TOTAL_PAUSE - waited)
-      const call = `gh ${args.slice(0, 2).join(' ')}`
-      if (next === 0 || !retryOn.test(stderr)) {
-        throw new Error(`${call} failed: ${stderr || error}`)
-      }
-      if (retry > 1) warn?.(`${call} failed again, retrying in ${next / 1000} s`)
-      await wait(next)
-      waited += next
-    }
+  const call = `gh ${args.slice(0, 2).join(' ')}`
+  const stderrOf = (error: unknown) => String((error as { stderr?: string }).stderr ?? '').trim()
+  try {
+    return await retrying(call, () => ghProcess(directory, args, input), {
+      wait,
+      warn,
+      retryable: (error) => retryOn.test(stderrOf(error)),
+    })
+  } catch (error) {
+    throw new Error(`${call} failed: ${stderrOf(error) || error}`)
   }
 }
 
