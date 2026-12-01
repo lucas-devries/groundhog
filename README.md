@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/readme/board.svg" alt="The groundhog board during a run: the progress of the run, five tickets with their state, the transcript with a red check followed by the running second attempt, and the keys in the footer" width="780">
+  <img src="assets/readme/board.svg" alt="An animated run of groundhog over a spec with four tickets: the start with the groundhog, then the board with the progress of the run, the tickets with their state and the transcript; the third ticket fails a check, is green in its second attempt, and the run ends with a pull request" width="780">
 </p>
 
 groundhog is a local CLI that works through the tickets of a spec one by one, unattended. You give it the issue number of a spec, or several to run one after another, or pick them from the ready specs. It answers a few questions up front, and then it runs [Claude Code](https://claude.com/claude-code) headless on one ticket after another.
