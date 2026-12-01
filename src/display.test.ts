@@ -229,10 +229,23 @@ test('state changes of the tickets, verifications, blocks and warnings appear as
       }),
       t({ type: 'verification', name: 'Session successful', ok: true }),
       t({ type: 'verification', name: 'Check: npm test', ok: false, output: '1 failed' }),
+      t({
+        type: 'attempt-finished',
+        attempt: 1,
+        verifications: [
+          { name: 'Session successful', ok: true },
+          { name: 'Check: npm test', ok: false },
+        ],
+      }),
       t({ type: 'attempt-started', attempt: 2, of: 3 }),
       t({ type: 'pause', reset: at(3, 10) }),
       t({ type: 'pause', reset: at(3, 10, 27) }),
       t({ type: 'verification', name: 'Check: npm test', ok: true }),
+      t({
+        type: 'attempt-finished',
+        attempt: 2,
+        verifications: [{ name: 'Check: npm test', ok: true }],
+      }),
       { type: 'push', branch: 'spec/25', commit: 'abcdef1234567890', time: at(2) },
       t({ type: 'ticket-done', commit: 'abcdef1234567890', attempts: 2 }),
       t({ type: 'ticket-taken', ticket: 27 }),
@@ -249,12 +262,13 @@ test('state changes of the tickets, verifications, blocks and warnings appear as
       // The reason is only in the log.
       '  ⛔ Block: Bash rm -rf ~/.ssh',
       '  ⛔ Block: Write /etc/hosts',
-      '  ✔ Session successful',
       '  ✘ Check: npm test',
+      '  │ 1 failed',
+      '  ✔ 1 verification green',
       '  ▶ Attempt 2 of 3',
       '  ⏸ Usage limit reached, pause until 03:10',
       '  ⏸ Usage limit reached, pause until 27/11 03:10',
-      '  ✔ Check: npm test',
+      '  ✔ 1 verification green',
       '  ↑ spec/25 pushed: abcdef1',
       '✔ #26 done in attempt 2 · commit abcdef1',
       '',
@@ -263,6 +277,59 @@ test('state changes of the tickets, verifications, blocks and warnings appear as
       '⚠ Comment on #27 failed: boom',
       '■ Run halted at #28: usage limit without reset time, continues only with credit',
     ].join('\n'),
+  )
+})
+
+const verified = (name: string, ok: boolean, checkOutput?: string): Event => ({
+  type: 'verification',
+  ticket: 2,
+  name,
+  ok,
+  ...(checkOutput === undefined
+    ? {}
+    : { command: name.replace('Check: ', ''), output: checkOutput }),
+  time: 0,
+})
+
+test('a red verification shows the last 8 lines of its output that are not empty and counts the rest', () => {
+  const printed = Array.from({ length: 11 }, (_, i) => `line ${i + 1}\r\n \t\n`).join('')
+
+  expect(display()(verified('Check: npm test', false, `${printed}\x1b[2K\n`))).toEqual([
+    '  ✘ Check: npm test',
+    '  │ … +3 lines',
+    ...Array.from({ length: 8 }, (_, i) => `  │ line ${i + 4}`),
+  ])
+  // Up to 8 lines all show; indentation stays, colours go, a long line is cut.
+  expect(
+    display({ width: 16 })(
+      verified('Check: npm test', false, 'FAIL\r\n  \x1b[31mexpected\x1b[0m 1\n\nabcdefghijklmn'),
+    ),
+  ).toEqual(['  ✘ Check: npm test', '  │ FAIL', '  │   expected 1', '  │ abcdefghijk…'])
+  expect(display()(verified('Check: npm test', false, '1\n2\n3\n4\n5\n6\n7\n8\n9'))[1]).toBe(
+    '  │ … +1 line',
+  )
+})
+
+test('a red verification without output shows only the red line', () => {
+  expect(display()(verified('working tree clean', false))).toEqual(['  ✘ working tree clean'])
+  expect(display()(verified('Check: false', false, '\n \n'))).toEqual(['  ✘ Check: false'])
+})
+
+test.each([
+  { green: 3, lines: ['  ✔ 3 verifications green'] },
+  { green: 1, lines: ['  ✔ 1 verification green'] },
+  { green: 0, lines: [] },
+])('green verifications get one line after the attempt: $green green', ({ green, lines }) => {
+  const show = display()
+  const verifications = [
+    ...Array.from({ length: green }, (_, i) => ({ name: `green ${i}`, ok: true })),
+    { name: 'Check: npm test', ok: false },
+  ]
+
+  expect(show(verified('Session successful', true))).toEqual([])
+  expect(show(verified('Check: true', true, 'all fine'))).toEqual([])
+  expect(show({ type: 'attempt-finished', ticket: 2, attempt: 1, verifications, time: 0 })).toEqual(
+    lines,
   )
 })
 
@@ -410,7 +477,7 @@ test('a real session, reported through the engine, appears continuously without 
   // Everything between the start of the attempt and its verifications is the transcript.
   const transcript = lines.slice(
     lines.indexOf('  ▶ Running') + 1,
-    lines.indexOf('  ✔ Session successful'),
+    lines.indexOf('  ✔ 5 verifications green'),
   )
   expect(transcript.filter((l) => l.length > 80)).toEqual([])
   const from = (start: string, n: number) => {
@@ -440,7 +507,7 @@ test('a real session, reported through the engine, appears continuously without 
     '    … +7 lines',
     '',
   ])
-  expect(from('⏺ Fertig. Tests grün (1 pass, 0 fail), Commit `2598225`.', 11)).toEqual([
+  expect(from('⏺ Fertig. Tests grün (1 pass, 0 fail), Commit `2598225`.', 9)).toEqual([
     '⏺ Fertig. Tests grün (1 pass, 0 fail), Commit `2598225`.',
     '',
     "  - `fizzbuzz.mjs:2` → `+ (n % 7 ? '' : 'Bazz')` angehängt",
@@ -448,12 +515,10 @@ test('a real session, reported through the engine, appears continuously without 
     '  - Commit ohne Claude-Trailer',
     '',
     expect.stringMatching(/^ {2}Übersprungen: nix\. .*…$/),
-    '  ✔ Session successful',
-    '  ✔ HEAD on ticket/2',
-    '  ✔ new commit since fork point',
-    '  ✔ working tree clean',
+    // Session, HEAD, commit, clean tree and the check.
+    '  ✔ 5 verifications green',
+    expect.stringMatching(/^ {2}↑ spec\/1 pushed: /),
   ])
-  expect(lines).toContain('  ✔ Check: true')
   expect(lines.find((l) => l.startsWith('✔ #2 done · commit '))).toBeDefined()
 })
 

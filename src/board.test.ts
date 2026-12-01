@@ -124,12 +124,22 @@ test('a ticket goes through its states; the transcripts of every session stay in
   s = state(
     verification('Session successful', true),
     verification('new commit since fork point', false),
+    {
+      type: 'attempt-finished',
+      ticket: 27,
+      attempt: 1,
+      verifications: [
+        { name: 'Session successful', ok: true },
+        { name: 'new commit since fork point', ok: false },
+      ],
+      time: 0,
+    },
   )
   expect(s[2]).toBe(row('↻ #27', 'attempt 1/3 failed'))
   expect(s.slice(7, 11)).toEqual([
     '⏺ one',
-    '  ✔ Session successful',
     '  ✘ new commit since fork point',
+    '  ✔ 1 verification green',
     '',
   ])
 
@@ -155,8 +165,8 @@ test('a ticket goes through its states; the transcripts of every session stay in
   s = state(assistant(27, 'three', 3))
   expect(s[2]).toBe(row('▶ #27', 'attempt 2/3'))
   expect(s.slice(5, 14)).toEqual([
-    '  ✔ Session successful',
     '  ✘ new commit since fork point',
+    '  ✔ 1 verification green',
     '━━ #27 · Attempt 2 of 3',
     '',
     '⏺ two',
@@ -250,6 +260,29 @@ test('the transcript shows the push and how each ticket ended', () => {
   expect(lastLineAfter(failed, 100)).toBe(
     '✘ #28 failed for good after 3 attempts (red: Check: npm test) → ready-for-human',
   )
+})
+
+test('the output of a red check stands under its red line', () => {
+  const s = screen([
+    started,
+    graph(ticket(27)),
+    {
+      type: 'verification',
+      ticket: 27,
+      name: 'Check: npm test',
+      ok: false,
+      command: 'npm test',
+      output: 'FAIL src/theme.test.ts\n\n  expected 1\n',
+      time: 0,
+    },
+  ])
+
+  expect(s.slice(4, 8)).toEqual([
+    '  ✘ Check: npm test',
+    '  │ FAIL src/theme.test.ts',
+    '  │   expected 1',
+    '',
+  ])
 })
 
 test('the lines of a tool result stand below each other under their call', () => {
@@ -433,7 +466,7 @@ test('the board holds the last 10,000 transcript lines and drops older ones', ()
   const b = board()
   b.report(started)
   for (let i = 1; i <= 10_001; i++) b.report(subagentCall(27, `line ${i}`))
-  b.report({ type: 'verification', ticket: 27, name: 'Check: npm test', ok: true, time: 0 })
+  b.report({ type: 'verification', ticket: 27, name: 'Check: npm test', ok: false, time: 0 })
 
   // A window taller than the limit shows everything the board holds.
   const s = b.screen(60, 10_010)

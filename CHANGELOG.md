@@ -7,6 +7,7 @@ All notable changes to groundhog. The format follows [Keep a Changelog](https://
 ### Changed
 
 - **Empty lines in the transcript.** One comes before every text, tool call and finished subagent; the calls of a subagent stay compact. The agent's text starts with `⏺` and keeps its indentation and paragraph breaks. Transcript lines no longer start with a `│` bar.
+- **Red check output in the transcript.** Below its line, a red check shows the last 8 lines of its output that are not empty, and counts the ones before them. Green verifications no longer take a line each: after the attempt, one line says how many were green.
 - **Tool results on separate lines.** The transcript shows the first 3 lines of a tool result that are not empty, below each other, and counts the rest (`… +N lines`). A failed result is red on all of them.
 - **Ticket end and push on the board.** The transcript shows each push, and how each ticket ended: done with its commit, or failed for good with the red verification.
 - **Task-graph in columns.** Each ticket line of the board has the mark and number on the left, then the title, and the state right-aligned. In a narrow window the title is cut before the state. The states are worded shorter, such as `attempt 2/3`.

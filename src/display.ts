@@ -58,6 +58,12 @@ export function display(options: DisplayOptions = {}): (e: Event) => string[] {
     return l.length > n ? `${l.slice(0, n - 1)}…` : l
   }
 
+  /** The output of a command below its red line, a check's or `setup`'s; `select` says which lines. */
+  const outputLines = (output: string, select: (lines: string[]) => string[]) =>
+    select(stripVTControlCharacters(output).split(/\r\n|\r|\n/)).map(
+      (l) => `  │ ${short(l, width - 4, true)}`,
+    )
+
   const state = newRunState()
   const transcriptItems = transcriber()
 
@@ -100,7 +106,7 @@ export function display(options: DisplayOptions = {}): (e: Event) => string[] {
             // A result without any line still shows its mark, so that a failed one stays visible.
             const shown = filled.length ? filled.slice(0, RESULT_MAX) : ['']
             const hidden = filled.length - shown.length
-            if (hidden > 0) shown.push(`… +${hidden} line${hidden === 1 ? '' : 's'}`)
+            if (hidden > 0) shown.push(leftOut(hidden))
             const color = t.error ? s.red : s.dim
             return shown.map((l, i) => {
               const marker = i === 0 ? '⎿ ' : '  '
@@ -130,7 +136,14 @@ export function display(options: DisplayOptions = {}): (e: Event) => string[] {
           s.yellow(`  ⛔ Block: ${short(`${b.tool} ${b.command}`, width - 11)}`),
         )
       case 'verification':
-        return [`  ${e.ok ? s.green('✔') : s.red('✘')} ${e.name}`]
+        // The green ones share one line, once the attempt has finished.
+        if (e.ok) return []
+        return [`  ${s.red('✘')} ${e.name}`, ...outputLines(e.output ?? '', lastFilled)]
+      case 'attempt-finished': {
+        const green = e.verifications.filter((v) => v.ok).length
+        if (!green) return []
+        return [`  ${s.green('✔')} ${green} verification${green === 1 ? '' : 's'} green`]
+      }
       case 'pause':
         return [s.yellow(`  ⏸ Usage limit reached, pause until ${timeOfDay(e.reset, e.time)}`)]
       case 'push':
@@ -149,9 +162,7 @@ export function display(options: DisplayOptions = {}): (e: Event) => string[] {
         if (e.reason === 'setup') {
           return [
             `  ${s.red('✘')} Setup: ${e.command}`,
-            ...truncateFromStart(stripVTControlCharacters(e.output).replace(/\r/g, ''))
-              .split('\n')
-              .map((l) => `  │ ${short(l, width - 4, true)}`),
+            ...outputLines(e.output, (all) => truncateFromStart(all.join('\n')).split('\n')),
             s.red('■ Run halted: setup failed, no ticket was taken'),
           ]
         }
@@ -237,6 +248,18 @@ export function style(color: boolean) {
 
 /** Lines of a tool result the transcript shows. */
 const RESULT_MAX = 3
+
+/** Lines of a red check's output the transcript shows. */
+const CHECK_MAX = 8
+
+const leftOut = (n: number) => `… +${n} line${n === 1 ? '' : 's'}`
+
+/** The last lines that are not empty, below the count of those before them. */
+function lastFilled(lines: string[]): string[] {
+  const filled = lines.filter((l) => l.trim())
+  const hidden = filled.length - CHECK_MAX
+  return hidden > 0 ? [leftOut(hidden), ...filled.slice(hidden)] : filled
+}
 
 const DIFF_MAX = 12
 
