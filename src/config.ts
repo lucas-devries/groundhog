@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { hostRefusal } from './sandbox.ts'
 
 /** Attempts per ticket, unless the project config says otherwise. */
 export const DEFAULT_ATTEMPTS = 3
@@ -71,6 +72,10 @@ export function readConfig(directory: string): ReadConfig {
     else errors.push('sandbox: object expected')
   }
   const hosts = list('sandbox.hosts', sandbox.hosts, false)
+  for (const host of hosts) {
+    const refusal = hostRefusal(host)
+    if (refusal) errors.push(`sandbox.hosts: "${host}" is refused. ${refusal}`)
+  }
   const off = sandbox.off ?? false
   if (typeof off !== 'boolean') errors.push('sandbox.off: true or false expected')
 

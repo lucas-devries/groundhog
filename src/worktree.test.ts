@@ -13,22 +13,23 @@ function prepare(clone: string, warnings: string[] = []) {
     spec: 1,
     targetBranch: 'main',
     hasSetup: true,
+    retries: {},
     warn: (text) => warnings.push(text),
   })
 }
 
-test('setup is due until it is recorded as done, which also discards what it left', () => {
+test('setup is due until it is recorded as done, which also discards what it left', async () => {
   const { clone } = throwawayRepo()
   const path = worktreeOf(clone)
 
-  expect(prepare(clone).setupDue).toBe(true)
+  expect((await prepare(clone)).setupDue).toBe(true)
   expect(git(path, 'branch', '--show-current')).toBe('spec/1')
   // Never recorded as done, as after a crash.
-  const second = prepare(clone)
+  const second = await prepare(clone)
   expect(second.setupDue).toBe(true)
   writeFileSync(join(path, 'README.md'), 'changed by setup')
   second.setupDone()
 
   expect(git(path, 'status', '--porcelain')).toBe('')
-  expect(prepare(clone).setupDue).toBe(false)
+  expect((await prepare(clone)).setupDue).toBe(false)
 })

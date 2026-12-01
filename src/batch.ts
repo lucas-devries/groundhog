@@ -149,6 +149,7 @@ export async function runBatch(
 function outcome(exitCode: number | undefined): string {
   if (exitCode === undefined) return 'not started'
   if (exitCode === 0) return 'green'
+  if (exitCode === 1) return 'halted'
   return exitCode === 2 ? 'ready-for-human' : 'aborted'
 }
 
@@ -216,9 +217,11 @@ async function run({
         for (const line of lines(e)) write(`${line}\n`)
       }
     }
+    const warn = (text: string) => log.report({ type: 'warning', text, time: systemClock.now() })
+    ready.tracker.warnTo(warn)
     const guard = abortGuard({
       clock: systemClock,
-      note: (text) => log.report({ type: 'warning', text, time: systemClock.now() }),
+      note: warn,
       // Signal during cleanup: out at once; the board cleans up in the 'exit' handler.
       hard: () => {
         ready.release()

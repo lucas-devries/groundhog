@@ -62,8 +62,11 @@ export interface Hunk {
 /** The agent: starts a session on a ticket. Behind it: Claude adapter (#33), fake agent. */
 export interface Agent {
   runSession(request: SessionRequest): Promise<SessionResult>
-  /** Reset time in ms of the latest window still exhausted; `undefined` if none is exhausted. */
-  exhaustedUntil(): Promise<number | undefined>
+  /**
+   * Reset time in ms of the latest window still exhausted; `undefined` if none is exhausted or,
+   * because `signal` aborted, there is no answer.
+   */
+  exhaustedUntil(signal: AbortSignal): Promise<number | undefined>
 }
 
 /** A step in the fake agent's script: what a session does and how it ends. */
@@ -72,7 +75,7 @@ export type AgentScript = (request: SessionRequest) => SessionResult | Promise<S
 /** Scripted fake agent: each session plays the next step of the script. */
 export function fakeAgent(
   script: AgentScript[],
-  exhaustedUntil: () => number | undefined = () => undefined,
+  exhaustedUntil: (signal: AbortSignal) => number | undefined = () => undefined,
 ): Agent {
   let sessions = 0
   return {
@@ -81,6 +84,6 @@ export function fakeAgent(
       if (!step) throw new Error(`Fake agent: no script for session ${sessions}`)
       return step(request)
     },
-    exhaustedUntil: async () => exhaustedUntil(),
+    exhaustedUntil: async (signal) => exhaustedUntil(signal),
   }
 }

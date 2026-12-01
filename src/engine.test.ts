@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
 import { type AgentScript, fakeAgent, type SessionRequest } from './agent.ts'
@@ -540,4 +540,159 @@ test('an unknown folder inside another repo is replaced without touching that re
 
   expect(readFileSync(join(outer, 'README.md'), 'utf8')).toBe('half-finished')
   expect(git(outer, 'branch', '--show-current')).toBe('main')
+})
+
+test('a remote that is unreachable for a while is waited out at every step, with warnings', async () => {
+  const { remote, clone } = throwawayRepo()
+  const cutOff = () => renameSync(remote, `${remote}.away`)
+  let pauses = 0
+  const clock = manualClock()
+  // The third pause of every outage ends it.
+  clock.wait = async () => {
+    if (++pauses % 3 === 0) renameSync(`${remote}.away`, remote)
+  }
+  const tracker = oneTicket()
+  const close = tracker.close.bind(tracker)
+  // The outage before the finish.
+  tracker.close = async (issue) => {
+    if (issue === 2) cutOff()
+    await close(issue)
+  }
+  const events: Event[] = []
+  cutOff()
+
+  const result = await driveRun({
+    spec: 1,
+    choice: { targetBranch: 'main', finish: 'merge' },
+    directory: clone,
+    worktree: worktreeOf(clone),
+    checks: ['true'],
+    tracker,
+    agent: fakeAgent([
+      (request) => {
+        cutOff()
+        return commits(request)
+      },
+    ]),
+    sandbox: passthrough,
+    clock,
+    report: (e) => events.push(e),
+  })
+
+  expect(result.finish).toMatchObject({ type: 'merged' })
+  expect(git(remote, 'log', '--format=%s', 'main')).toContain('Implement ticket 2')
+  const warnings = events.filter((e) => e.type === 'warning').map((w) => w.text)
+  expect(warnings).toEqual(
+    ['fetch', 'push', 'fetch'].flatMap((call) => [
+      `git ${call} failed again, retrying in 10 s`,
+      `git ${call} failed again, retrying in 20 s`,
+    ]),
+  )
+})
+
+/** A tracker step that fails, as on a GitHub outage. */
+const unreachable = async () => {
+  throw new Error('GitHub is unreachable')
+}
+
+/** Drives a run that is meant to halt; returns its result and events. */
+async function halting(directory: string, tracker: InMemoryTracker, script: AgentScript[]) {
+  const events: Event[] = []
+  const result = await driveRun({
+    spec: 1,
+    choice: { targetBranch: 'main', finish: 'merge' },
+    directory,
+    worktree: worktreeOf(directory),
+    checks: ['true'],
+    token: 'gho_secret',
+    tracker,
+    agent: fakeAgent(script),
+    sandbox: passthrough,
+    clock: manualClock(),
+    report: (e) => events.push(e),
+  })
+  const halt = events.find((e) => e.type === 'run-halted')
+  const end = events.find((e) => e.type === 'run-finished')
+  return { result, events, halt, end }
+}
+
+test('a failing tracker step halts the run, releases the ticket and comments the cause', async () => {
+  const { clone } = throwawayRepo()
+  const tracker = oneTicket()
+  tracker.close = unreachable
+
+  const { result, halt, end } = await halting(clone, tracker, [commits])
+
+  const finish = { type: 'skipped', reason: 'error' }
+  expect(result).toEqual({ tickets: [], finish, halted: 'error' })
+  expect(halt).toMatchObject({ reason: 'error', message: 'GitHub is unreachable' })
+  expect(end).toMatchObject({ finish })
+  expect(tracker.ticket(2)).toMatchObject({ open: true, assignees: [] })
+  expect(tracker.comments(1)).toEqual([
+    expect.stringContaining('- Halted on an error: `GitHub is unreachable`\n'),
+  ])
+})
+
+test('a failing git step halts the run with its message, without the token; the next run continues', async () => {
+  const { remote, clone } = throwawayRepo()
+  const tracker = new InMemoryTracker('me', [oneTicket().ticket(2), secondTicket().ticket(3)])
+
+  const { result, halt } = await halting(clone, tracker, [
+    commits,
+    ({ directory }) => {
+      commitFile(directory, 'b.txt', 'b', 'Implement ticket 3')
+      // The push of ticket 3 finds no remote any more.
+      git(directory, 'remote', 'set-url', 'origin', '/gone/gho_secret')
+      return { success: true }
+    },
+  ])
+
+  expect(result.halted).toBe('error')
+  expect(halt).toMatchObject({ message: expect.stringContaining('/gone/***') })
+  expect(JSON.stringify(halt)).not.toContain('gho_secret')
+  expect(tracker.ticket(3)).toMatchObject({ open: true, assignees: [] })
+
+  git(clone, 'remote', 'set-url', 'origin', remote)
+  await run(clone, tracker, [
+    ({ directory }) => {
+      commitFile(directory, 'b.txt', 'b', 'Implement ticket 3')
+      return { success: true }
+    },
+  ])
+
+  expect(tracker.ticket(3).open).toBe(false)
+  expect(git(remote, 'log', '--format=%s', 'spec/1')).toBe(
+    'Implement ticket 3\nImplement ticket 2\ninit',
+  )
+})
+
+test('a git step that fails before any ticket halts the run', async () => {
+  const { clone } = throwawayRepo()
+  git(clone, 'remote', 'set-url', 'origin', '/gone')
+  const tracker = oneTicket()
+
+  const { result, halt, end } = await halting(clone, tracker, [])
+
+  expect(result.halted).toBe('error')
+  expect(halt).toMatchObject({ message: expect.stringContaining('/gone') })
+  expect(end).toBeDefined()
+  expect(tracker.comments(1)).toHaveLength(1)
+})
+
+test('if the release and the comment on the spec fail too, they are warnings', async () => {
+  const { clone } = throwawayRepo()
+  const tracker = oneTicket()
+  tracker.close = unreachable
+  tracker.release = unreachable
+  tracker.comment = unreachable
+
+  const { result, events } = await halting(clone, tracker, [commits])
+
+  expect(result.halted).toBe('error')
+  expect(events.filter((e) => e.type === 'warning').map((w) => w.text)).toEqual([
+    'Comment on #2 failed: GitHub is unreachable',
+    'Release of #2 failed: GitHub is unreachable',
+    'Comment on #1 failed: GitHub is unreachable',
+  ])
+  expect(events.at(-1)?.type).toBe('run-finished')
 })

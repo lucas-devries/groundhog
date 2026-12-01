@@ -127,8 +127,8 @@ export function board(options: BoardOptions = {}, plan: Section[] = []) {
   let taken: number | undefined
   /** How the batch ended; set once it is over. */
   let outcome: string | undefined
-  /** The lines of a failing `setup`; the closing lines repeat them. */
-  let setupLines: string[] = []
+  /** The lines of a failing `setup` or a halting error; the closing lines repeat them. */
+  let haltLines: string[] = []
   const append = (added: Line[]) => {
     transcript.push(...added)
     const dropped = transcript.splice(0, transcript.length - TRANSCRIPT_MAX).length
@@ -170,13 +170,13 @@ export function board(options: BoardOptions = {}, plan: Section[] = []) {
         append(added)
         break
       case 'run-halted':
-        if (e.reason === 'setup') setupLines = added
+        if (e.reason !== 'credit') haltLines = added
         append(added)
         break
       case 'run-finished':
         append(added)
-        // The closing lines on the normal screen; the failing command must stay readable there.
-        return [...setupLines, ...added]
+        // The closing lines on the normal screen; the cause of a halt must stay readable there.
+        return [...haltLines, ...added]
       case 'warning':
         warnings.push(...added)
         break
@@ -353,9 +353,11 @@ export function board(options: BoardOptions = {}, plan: Section[] = []) {
     const half = Math.floor(height / 2)
     const head = [header(width, now), '']
     const { graph, staying } = taskGraph(half - head.length - warnings.length, width)
-    // Warnings give way to the cap; only tickets that must stay may exceed it.
+    // Warnings give way to the cap, the oldest first; only tickets that must stay may exceed it.
     const limit = staying ? Math.max(half, head.length + graph.length) : half
-    const top = [...[...head, ...graph, ...warnings].slice(0, limit), rule].slice(
+    const fit = Math.max(0, limit - head.length - graph.length)
+    const newest = warnings.slice(Math.max(0, warnings.length - fit))
+    const top = [...[...head, ...graph, ...newest].slice(0, limit), rule].slice(
       0,
       Math.max(0, height - 2),
     )

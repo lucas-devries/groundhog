@@ -1,14 +1,15 @@
 import { spawnSync } from 'node:child_process'
 import { accessSync, constants } from 'node:fs'
 import { installedSkills } from './claude.ts'
+import { MINUTE } from './clock.ts'
 import { type Config, readConfig } from './config.ts'
 import { type Choice, FINISH, integrationBranch } from './engine.ts'
-import { commonDir, git } from './git.ts'
+import { commonDir, git, gitNetwork } from './git.ts'
 import { GitHubTracker } from './github.ts'
 import { takeLock } from './lock.ts'
 import { runsFolder } from './log.ts'
-import { type SrtSandbox, sandboxMissing, srtSandbox } from './sandbox.ts'
-import { frontierState, isReady, type Ticket } from './tracker.ts'
+import { type Sandbox, type SrtSandbox, sandboxMissing, srtSandbox } from './sandbox.ts'
+import { frontierState, isReady, type Ticket, unreachable } from './tracker.ts'
 import { checkedOutElsewhere, worktreePaths } from './worktree.ts'
 
 /** The answer of `@clack/prompts` to Ctrl+C. */
@@ -48,6 +49,8 @@ export interface StartOptions {
   isTerminal: boolean
   /** What the sandbox is missing to start; empty means it can start. */
   sandboxMissing?: () => string[]
+  /** Builds the `srt` sandbox of the batch. */
+  srtSandbox?: typeof srtSandbox
   /** Update question at the beginning of the menu; without it there is no question. */
   update?: {
     /** The newer tag, otherwise `undefined`, also if the comparison fails. */
@@ -82,6 +85,9 @@ export interface Ready {
 
 export type Start = Ready | { ok: false; exitCode: number; message: string }
 
+/** How long the trivial command at the start may take in the sandbox. */
+const SANDBOX_TIME_LIMIT = 1 * MINUTE
+
 const NOTHING_CHANGED = 'Aborted. Nothing was changed.'
 const NO_TERMINAL = 'groundhog needs a spec number or a terminal. See groundhog --help.'
 const NO_READY_SPEC = 'No spec is ready: no open issue has sub-issues released for the agent.'
@@ -105,6 +111,7 @@ export async function start({
   dialog,
   isTerminal,
   sandboxMissing: missing = sandboxMissing,
+  srtSandbox: buildSandbox = srtSandbox,
   update,
 }: StartOptions): Promise<Start> {
   let release = () => {}
@@ -143,7 +150,9 @@ export async function start({
     if (!lock.ok) throw new Abort(lock.message)
     release = lock.release
 
-    git(directory, 'fetch', '-q', '--prune', 'origin')
+    // Until a run takes over, a wait for the remote or for GitHub shows in the menu.
+    const warn = (text: string) => dialog.warn(text)
+    await gitNetwork(directory, ['fetch', '-q', '--prune', 'origin'], { warn })
     // Exactly the names spec and ticket; spec/<n> and ticket/<n> of earlier runs are no obstacle.
     const inTheWay = git(
       directory,
@@ -166,16 +175,12 @@ export async function start({
       throw new Abort(`Target branch missing on the remote: ${missingBranches.join(', ')}`)
     }
 
-    const tracker = await GitHubTracker.connect({ directory })
+    const tracker = await GitHubTracker.connect({ directory, warn })
     let sandbox: SrtSandbox | undefined
     if (!config.sandbox.off) {
       const what = missing()
-      if (what.length > 0) {
-        throw new Abort(
-          `The sandbox is on but does not start:\n${what.map((w) => `- ${w}`).join('\n')}`,
-        )
-      }
-      sandbox = srtSandbox(config.sandbox.hosts, commonDir(directory))
+      if (what.length > 0) throw sandboxAbort(what.map((w) => `- ${w}`).join('\n'))
+      sandbox = buildSandbox(config.sandbox.hosts, commonDir(directory))
     }
 
     const missingSkills = skills(directory, versions)
@@ -228,6 +233,10 @@ export async function start({
       throw new Abort(`The log folder cannot be created: ${(error as Error).message}`)
     }
 
+    // The last start check: only a command shows whether the sandbox really starts here. It runs
+    // in the repo root, as the run's worktree does not exist yet.
+    if (sandbox) await trySandbox(sandbox, directory)
+
     const tag = update?.newerVersion()
     if (tag) {
       const yes = await dialog.confirm({
@@ -266,6 +275,19 @@ export async function start({
     const exitCode = error instanceof Abort ? error.exitCode : 1
     return { ok: false, exitCode, message: (error as Error).message }
   }
+}
+
+const sandboxAbort = (why: string) => new Abort(`The sandbox is on but does not start:\n${why}`)
+
+/** Runs one trivial command in the sandbox; if it fails, the start aborts with its output. */
+async function trySandbox(sandbox: Sandbox, directory: string): Promise<void> {
+  const signal = AbortSignal.timeout(SANDBOX_TIME_LIMIT)
+  const { exitCode, output } = await sandbox.execute('true', { directory, signal })
+  if (exitCode === 0) return
+  const why = signal.aborted
+    ? [output.trim(), '`true` did not end within 1 minute']
+    : [output.trim() || `\`true\` ended with exit code ${exitCode}`]
+  throw sandboxAbort(why.filter(Boolean).join('\n'))
 }
 
 /** Runs a tool and returns stdout; if it is missing in the `PATH`, the start aborts. */
@@ -364,6 +386,59 @@ function describeTickets(tickets: Ticket[], user: string): string {
   return `${tickets.length} tickets, ${released.length} of them released for the agent`
 }
 
+/**
+ * What the "This run" note says about the tickets the run cannot reach: one line per root cause
+ * with the tickets behind it, and that the finish will not run. Empty if every ticket can be
+ * reached.
+ */
+function unreachableLines(tickets: Ticket[], user: string): string[] {
+  // Lowest number first, for the order of the lines.
+  const stuck = unreachable(tickets, user).sort((a, b) => a.number - b.number)
+  if (stuck.length === 0) return []
+  const inSpec = new Set(tickets.map((t) => t.number))
+  const roots = stuck.flatMap((t) => {
+    const causes = rootCauses(t, inSpec, user)
+    return causes.length > 0 ? [{ number: t.number, causes }] : []
+  })
+  const lines = roots.map(({ number, causes }) => {
+    const behind = new Set([number])
+    // A set grows while it is walked, so this follows any number of steps.
+    for (const blocker of behind) {
+      for (const t of stuck) {
+        if (t.blockers.some((b) => b.number === blocker)) behind.add(t.number)
+      }
+    }
+    behind.delete(number)
+    const root = `#${number} ${causes.join(', ')}`
+    return behind.size > 0 ? `${root} → ${issueList([...behind])} unreachable` : root
+  })
+  return [
+    ...lines,
+    `The finish will not run in this run: it needs every ticket closed, and ${issueList(stuck.map((t) => t.number))} cannot be reached.`,
+  ]
+}
+
+/** `#1, #2`, lowest number first. */
+const issueList = (numbers: number[]) =>
+  numbers
+    .toSorted((a, b) => a - b)
+    .map((n) => `#${n}`)
+    .join(', ')
+
+/** Why a ticket cannot be reached by its own fault; empty if only its blockers in the spec hold it. */
+function rootCauses(t: Ticket, inSpec: Set<number>, user: string): string[] {
+  const causes: string[] = []
+  // The frontier rule without the blockers: what holds the ticket even once they are closed.
+  const state = frontierState({ ...t, blockers: [] }, user)
+  if (state === 'ready-for-human' || state === 'not released') causes.push(state)
+  if (state === 'taken') {
+    causes.push(`claimed by ${t.assignees.filter((a) => a !== user).join(', ')}`)
+  }
+  const outside = t.blockers.filter((b) => b.open && !inSpec.has(b.number)).map((b) => b.number)
+  if (outside.length > 0) causes.push(`blocked by open ${issueList(outside)} outside the spec`)
+  return causes
+}
+
 async function menu(
   dialog: MenuDialog,
   specs: number[],
@@ -374,12 +449,11 @@ async function menu(
   const { sandbox } = config
   for (const spec of specs) {
     const tickets = await tracker.taskGraph(spec)
-    const human = tickets.filter((t) => frontierState(t, tracker.user) === 'ready-for-human')
     dialog.note(
       [
         `Spec #${spec}`,
         describeTickets(tickets, tracker.user),
-        ...human.map((t) => `#${t.number}: ready-for-human, will not be touched`),
+        ...unreachableLines(tickets, tracker.user),
         `Checks: ${config.checks.join(' · ')}`,
         `Sandbox: ${sandbox.off ? 'off' : 'on (srt)'}`,
         `Attempts per ticket: ${config.attempts}`,

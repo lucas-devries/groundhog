@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { type Config, DEFAULT_ATTEMPTS, FILE, readConfig } from './config.ts'
-import { git, gitWithHooks } from './git.ts'
+import { git, gitNetwork, gitWithHooks } from './git.ts'
 import { FIXED_HOSTS } from './sandbox.ts'
 import type { CtrlC } from './start.ts'
 
@@ -106,10 +106,10 @@ export async function init({
   })
   if (typeof setup === 'symbol') return CTRL_C
 
-  const defaultBranch = git(directory, 'ls-remote', '--symref', 'origin', 'HEAD').match(
-    /^ref: refs\/heads\/(\S+)\tHEAD/m,
-  )?.[1]
-  const remote = git(directory, 'ls-remote', '--heads', 'origin')
+  const retries = { warn: (text: string) => dialog.info(text) }
+  const head = await gitNetwork(directory, ['ls-remote', '--symref', 'origin', 'HEAD'], retries)
+  const defaultBranch = head.match(/^ref: refs\/heads\/(\S+)\tHEAD/m)?.[1]
+  const remote = (await gitNetwork(directory, ['ls-remote', '--heads', 'origin'], retries))
     .split('\n')
     .map((l) => l.split('\trefs/heads/')[1])
     .filter((b): b is string => b !== undefined)

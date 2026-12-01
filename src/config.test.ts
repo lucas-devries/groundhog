@@ -128,3 +128,22 @@ test('setup may be empty; anything but a list of strings is reported with the ot
     ])
   }
 })
+
+test('hosts the sandbox runtime would refuse are reported with the other errors, each one', () => {
+  const hosts = ['npm.example.com', '*.internal.example', 'registry.example.com:443']
+  const refused = ['https://example.com', '*', '*.com', 'example.com/path', '']
+
+  expect(
+    errorsOf({
+      checks: [],
+      targetBranches: ['main'],
+      sandbox: { hosts: [...hosts, ...refused], off: 1 },
+      extra: 1,
+    }),
+  ).toEqual([
+    'checks: at least one entry required',
+    ...refused.map((host) => expect.stringContaining(`sandbox.hosts: "${host}" is refused`)),
+    'sandbox.off: true or false expected',
+    'unknown key: extra',
+  ])
+})

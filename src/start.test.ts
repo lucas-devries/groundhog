@@ -11,8 +11,9 @@ import {
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, test, vi } from 'vitest'
+import { expect, onTestFinished, test, vi } from 'vitest'
 import { git } from './git.ts'
+import type { Execution } from './sandbox.ts'
 import { type MenuDialog, type Start, type StartOptions, start } from './start.ts'
 import { type ClaudeAnswer, fakeClaude } from './testing/fake-claude.ts'
 import { fakeGh, type GhAnswer, recording } from './testing/fake-gh.ts'
@@ -89,6 +90,13 @@ function ready({
 
 const lock = (clone: string) => join(clone, '.git', 'groundhog.lock')
 
+/** A sandbox adapter in place of `srt`, whose every command ends like `execution`. */
+function fakeSrt(execution: Execution = { exitCode: 0, output: '' }) {
+  const execute = vi.fn(async (_command: string, _options: { directory: string }) => execution)
+  const srt = vi.fn(() => ({ execute, wrap: (command: string[]) => command }))
+  return { srt, execute }
+}
+
 /** Starts with the `PATH` from `ready`; the test itself calls the real `git` again afterwards. */
 async function run(
   { clone, path }: { clone: string; path: string },
@@ -103,6 +111,7 @@ async function run(
     dialog,
     isTerminal: true,
     sandboxMissing: () => [],
+    srtSandbox: fakeSrt().srt,
     ...options,
   }).finally(() => vi.unstubAllEnvs())
   return { result, shown }
@@ -120,7 +129,8 @@ test('the menu shows the run, asks for target branch and finish and says that no
       text: [
         'Spec #25',
         '19 tickets, 18 of them released for the agent',
-        '#44: ready-for-human, will not be touched',
+        '#44 ready-for-human',
+        'The finish will not run in this run: it needs every ticket closed, and #44 cannot be reached.',
         'Checks: npm ci · npm test',
         'Sandbox: on (srt)',
         'Attempts per ticket: 4',
@@ -267,8 +277,12 @@ test('Ctrl+C in the menu aborts with exit code 130 and releases the lock', async
 test('with the sandbox switched off the menu warns, and the run gets no sandbox', async () => {
   const { clone, path } = ready({ config: { ...CONFIG, sandbox: { off: true } } })
   const sandboxMissing = vi.fn(() => ['never asked'])
+  const { srt } = fakeSrt({ exitCode: 1, output: 'never run' })
 
-  const { result, shown } = await run({ clone, path }, ['develop', 'pr'], { sandboxMissing })
+  const { result, shown } = await run({ clone, path }, ['develop', 'pr'], {
+    sandboxMissing,
+    srtSandbox: srt,
+  })
 
   expect(shown[0]).toMatchObject({ text: expect.stringContaining('Sandbox: off') })
   expect(shown[1]).toEqual({
@@ -276,7 +290,51 @@ test('with the sandbox switched off the menu warns, and the run gets no sandbox'
     text: 'The sandbox is off: sessions run in auto mode without boundaries on this machine, with your gh token.',
   })
   expect(sandboxMissing).not.toHaveBeenCalled()
+  expect(srt).not.toHaveBeenCalled()
   expect(result).toMatchObject({ ok: true, sandbox: undefined })
+})
+
+test('with the sandbox on, the start runs one trivial command in it, in the repo root', async () => {
+  const { clone, path } = ready()
+  const { srt, execute } = fakeSrt()
+
+  const { result } = await run({ clone, path }, ['develop', 'pr'], { srtSandbox: srt })
+
+  expect(result.ok).toBe(true)
+  expect(execute.mock.calls).toEqual([
+    ['true', expect.objectContaining({ directory: realpathSync(clone) })],
+  ])
+})
+
+test('the sandbox command comes after the other start checks: an earlier abort runs none', async () => {
+  const { clone, path } = ready()
+  writeFileSync(join(clone, '.git/groundhog'), 'not a folder')
+  const { srt, execute } = fakeSrt()
+
+  // The log folder is the last check before it.
+  const { result } = await run({ clone, path }, [], { srtSandbox: srt })
+
+  expect(!result.ok && result.message).toMatch(/^The log folder cannot be created/)
+  expect(execute).not.toHaveBeenCalled()
+})
+
+test('a sandbox command that reaches its time limit aborts the start and says so', async () => {
+  const { clone, path } = ready()
+  const timeout = AbortSignal.timeout.bind(AbortSignal)
+  const spy = vi
+    .spyOn(AbortSignal, 'timeout')
+    .mockImplementation((ms) => (ms === 60_000 ? AbortSignal.abort() : timeout(ms)))
+  onTestFinished(() => spy.mockRestore())
+  const { srt } = fakeSrt({ exitCode: 1, output: 'half a line' })
+
+  const { result } = await run({ clone, path }, [], { srtSandbox: srt })
+
+  expect(result).toMatchObject({
+    ok: false,
+    exitCode: 1,
+    message:
+      'The sandbox is on but does not start:\nhalf a line\n`true` did not end within 1 minute',
+  })
 })
 
 const UPDATE_QUESTION = {
@@ -486,7 +544,7 @@ interface Case {
   prepare?: (clone: string) => void
   /** Starts in an empty temp directory instead of the clone. */
   outside?: boolean
-  options?: { isTerminal?: boolean; sandboxMissing?: () => string[] }
+  options?: Partial<StartOptions>
   message: string[]
 }
 
@@ -581,6 +639,23 @@ const CASES: Case[] = [
     reason: 'the sandbox is on but cannot start',
     options: { sandboxMissing: () => ['bwrap not installed', 'Started as root'] },
     message: ['sandbox is on but does not start', '- bwrap not installed\n- Started as root'],
+  },
+  {
+    reason: 'a command fails in the sandbox',
+    options: {
+      srtSandbox: fakeSrt({
+        exitCode: 1,
+        output: 'bwrap: No permissions to create a new namespace\n',
+      }).srt,
+    },
+    message: [
+      'The sandbox is on but does not start:\nbwrap: No permissions to create a new namespace',
+    ],
+  },
+  {
+    reason: 'a command fails in the sandbox without any output',
+    options: { srtSandbox: fakeSrt({ exitCode: 137, output: '' }).srt },
+    message: ['The sandbox is on but does not start:\n`true` ended with exit code 137'],
   },
   {
     reason: 'stdin is not a terminal',
@@ -710,7 +785,8 @@ interface SubIssue {
   closed?: boolean
   labels?: string[]
   assignees?: string[]
-  blocked?: boolean
+  /** Numbers of the blockers; the tickets of the graph count from 100, all others lie outside. */
+  blockedBy?: number[]
 }
 
 /** A task-graph; without further words a ticket is open, released and free. */
@@ -725,7 +801,12 @@ const taskGraph = (...tickets: SubIssue[]): GhAnswer => ({
               state: t.closed ? 'CLOSED' : 'OPEN',
               labels: { nodes: (t.labels ?? ['ready-for-agent']).map((name) => ({ name })) },
               assignees: { nodes: (t.assignees ?? []).map((login) => ({ login })) },
-              blockedBy: { nodes: t.blocked ? [{ number: 1, state: 'OPEN' }] : [] },
+              blockedBy: {
+                nodes: (t.blockedBy ?? []).map((number) => ({
+                  number,
+                  state: tickets[number - 100]?.closed ? 'CLOSED' : 'OPEN',
+                })),
+              },
             })),
           },
         },
@@ -741,8 +822,8 @@ const BEFORE_SELECTION = [GH_VERSION, TOKEN, USER]
 const TWO_READY = [
   ...BEFORE_SELECTION,
   openIssues([57, 'Newer', 1], [30, 'A ticket', 0], [25, 'Older', 3]),
-  taskGraph({}, { blocked: true }, { closed: true }),
-  taskGraph({ assignees: ['someone'] }, { blocked: true }),
+  taskGraph({}, { blockedBy: [1] }, { closed: true }),
+  taskGraph({ assignees: ['someone'] }, { blockedBy: [1] }),
 ]
 const NOTES = [taskGraph({}, { labels: ['ready-for-human'] }), taskGraph({})]
 
@@ -771,9 +852,9 @@ test('without specs the selection offers the ready specs, oldest first and all p
     'outro',
   ])
   expect(shown[1]?.text).toContain(
-    'Spec #25\n2 tickets, 1 of them released for the agent\n#101: ready-for-human, will not be touched',
+    'Spec #25\n2 tickets, 1 of them released for the agent\n#101 ready-for-human\nThe finish will not run in this run',
   )
-  expect(shown[2]?.text).toContain('Spec #57\n1 tickets, 1 of them released for the agent')
+  expect(shown[2]?.text).toContain('Spec #57\n1 tickets, 1 of them released for the agent\nChecks:')
   expect(shown[4]).toMatchObject({
     message: 'Finish: what happens to spec/25, spec/57 once all tickets are closed?',
     options: [
@@ -795,7 +876,7 @@ test('without specs the selection offers the ready specs, oldest first and all p
 })
 
 test.each<{ reason: string; tickets: SubIssue[]; listed: boolean }>([
-  { reason: 'only blocked tickets', tickets: [{ blocked: true }], listed: true },
+  { reason: 'only blocked tickets', tickets: [{ blockedBy: [1] }], listed: true },
   {
     reason: 'a ticket assigned to the own user',
     tickets: [{ assignees: ['lucas'] }],
@@ -962,4 +1043,94 @@ test('after the update the message names every spec of the batch in order', asyn
   expect(result).toMatchObject({
     message: 'groundhog 0.2.0 is installed. Start again: groundhog 57 58 61',
   })
+})
+
+/** What the note about the run says between the size of spec #25 and the checks. */
+async function preview(...tickets: SubIssue[]) {
+  const { clone, path } = ready({
+    gh: [...BEFORE_SELECTION, START_CHECK, taskGraph(...tickets)],
+  })
+  const { shown } = await run({ clone, path }, ['main', 'pr'])
+  const lines = String(shown[0]?.text).split('\n')
+  return lines.slice(
+    2,
+    lines.findIndex((l) => l.startsWith('Checks:')),
+  )
+}
+
+test('a ticket that is not released is named with every ticket that depends on it', async () => {
+  const lines = await preview(
+    { labels: [] },
+    { blockedBy: [100] },
+    { blockedBy: [101] },
+    // Depends on nothing that is stuck.
+    {},
+    { blockedBy: [103] },
+  )
+
+  expect(lines).toEqual([
+    '#100 not released → #101, #102 unreachable',
+    'The finish will not run in this run: it needs every ticket closed, and #100, #101, #102 cannot be reached.',
+  ])
+})
+
+test.each<{ cause: string; ticket: SubIssue; line: string }>([
+  {
+    cause: 'claimed by someone else',
+    ticket: { assignees: ['lucas', 'ada', 'bob'] },
+    line: '#100 claimed by ada, bob → #101 unreachable',
+  },
+  {
+    cause: 'labelled ready-for-human',
+    ticket: { labels: ['ready-for-human'] },
+    line: '#100 ready-for-human → #101 unreachable',
+  },
+  {
+    cause: 'blocked by an open issue outside the spec',
+    ticket: { blockedBy: [7, 9] },
+    line: '#100 blocked by open #7, #9 outside the spec → #101 unreachable',
+  },
+  {
+    cause: 'not released and blocked outside the spec',
+    ticket: { labels: [], blockedBy: [7] },
+    line: '#100 not released, blocked by open #7 outside the spec → #101 unreachable',
+  },
+])('a ticket $cause is named as the root cause', async ({ ticket, line }) => {
+  expect(await preview(ticket, { blockedBy: [100] })).toEqual([
+    line,
+    'The finish will not run in this run: it needs every ticket closed, and #100, #101 cannot be reached.',
+  ])
+})
+
+test('every root cause has its own line, and a ticket behind two of them stands behind both', async () => {
+  const lines = await preview(
+    { labels: [] },
+    // Claimed, though still blocked: the claim holds it even once #103 is closed.
+    { assignees: ['ada'], blockedBy: [103] },
+    { blockedBy: [100, 101] },
+    {},
+  )
+
+  expect(lines).toEqual([
+    '#100 not released → #102 unreachable',
+    '#101 claimed by ada → #102 unreachable',
+    'The finish will not run in this run: it needs every ticket closed, and #100, #101, #102 cannot be reached.',
+  ])
+})
+
+test('tickets that block each other are named as unreachable, though none is a root cause', async () => {
+  expect(await preview({ blockedBy: [101] }, { blockedBy: [100] })).toEqual([
+    'The finish will not run in this run: it needs every ticket closed, and #100, #101 cannot be reached.',
+  ])
+})
+
+test('with every ticket reachable the note has no extra lines', async () => {
+  const lines = await preview(
+    { closed: true, labels: [] },
+    { blockedBy: [100] },
+    { assignees: ['lucas'], blockedBy: [101] },
+    {},
+  )
+
+  expect(lines).toEqual([])
 })

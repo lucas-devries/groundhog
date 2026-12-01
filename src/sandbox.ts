@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
-import { SandboxManager } from '@anthropic-ai/sandbox-runtime'
+import { NetworkConfigSchema, SandboxManager } from '@anthropic-ai/sandbox-runtime'
 import { git } from './git.ts'
 import { runInProcessGroup } from './process-group.ts'
 
@@ -86,6 +86,11 @@ export const FIXED_HOSTS = [
   'api.github.com',
   'github.com',
 ]
+
+/** Why `srt` would refuse an entry of `sandbox.hosts`; `undefined` if it takes it. */
+export function hostRefusal(host: string): string | undefined {
+  return NetworkConfigSchema.shape.allowedDomains.element.safeParse(host).error?.issues[0]?.message
+}
 
 /** The paths the `srt` config is built from. */
 export interface SrtPaths {

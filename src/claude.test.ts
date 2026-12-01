@@ -4,7 +4,7 @@ import { delimiter, join } from 'node:path'
 import { afterEach, expect, test, vi } from 'vitest'
 import type { SessionRequest } from './agent.ts'
 import { claudeAgent, installedSkills, transcriber } from './claude.ts'
-import { type ClaudeAnswer, fakeClaude } from './testing/fake-claude.ts'
+import { type ClaudeAnswer, fakeClaude, untilHanging } from './testing/fake-claude.ts'
 
 afterEach(() => {
   vi.unstubAllEnvs()
@@ -213,7 +213,7 @@ test('if the engine aborts, the adapter ends the session including child process
   const abort = new AbortController()
 
   const session = agent.runSession(request({ signal: abort.signal }))
-  await vi.waitFor(() => expect(calls()[0]?.child).toBeDefined())
+  await untilHanging(calls)
   abort.abort()
   const result = await session
 
@@ -228,10 +228,23 @@ test('/usage reports the latest reset of the exhausted windows, otherwise nothin
     { recording: 'claude-usage-free.jsonl' },
   ])
 
-  expect(await agent.exhaustedUntil()).toBe(Date.parse('2026-11-27T01:00:00Z'))
-  expect(await agent.exhaustedUntil()).toBeUndefined()
+  expect(await agent.exhaustedUntil(new AbortController().signal)).toBe(
+    Date.parse('2026-11-27T01:00:00Z'),
+  )
+  expect(await agent.exhaustedUntil(new AbortController().signal)).toBeUndefined()
   expect(calls()[0]?.args.slice(0, 2)).toEqual(['-p', '/usage'])
   expect(calls()[0]?.stdin).toBe('/dev/null')
+})
+
+test('an aborted /usage ends the call and counts as no answer, whatever it had said', async () => {
+  const { agent, calls } = withFake([{ recording: 'claude-usage-exhausted.jsonl', hangs: true }])
+  const abort = new AbortController()
+
+  const answer = agent.exhaustedUntil(abort.signal)
+  await untilHanging(calls)
+  abort.abort()
+
+  expect(await answer).toBeUndefined()
 })
 
 test('a subagent names its tool calls and ends in one item with the first line of its report', () => {

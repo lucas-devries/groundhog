@@ -21,6 +21,8 @@ export type RunEvent =
   | { type: 'warning'; text: string }
   /** `setup` failed, before any ticket. */
   | ({ type: 'run-halted'; reason: 'setup' } & CommandOutput)
+  /** An unexpected error, such as a failing tracker or git step; `message` filtered. */
+  | { type: 'run-halted'; reason: 'error'; message: string }
 
 export type TicketEvent = { ticket: number } & (
   | { type: 'ticket-taken' }
@@ -63,7 +65,7 @@ export type FinishResult =
   | { type: 'conflict' }
   | { type: 'pr'; url: string }
   | { type: 'none' }
-  | { type: 'skipped'; reason: 'tickets open' | 'setup failed' | 'aborted' }
+  | { type: 'skipped'; reason: 'tickets open' | 'setup failed' | 'error' | 'aborted' }
 
 /** What the events of a run say about it so far. */
 export interface RunState {
@@ -83,6 +85,8 @@ export interface RunState {
   head?: string
   /** The tickets the run has touched, by number. */
   tickets: Map<number, TicketState>
+  /** The message of the error that halted the run. */
+  error?: string
   /** The session that finished last. */
   lastSession?: { ticket: number; session: number }
 }
@@ -150,6 +154,7 @@ export function fold(state: RunState, e: Event): RunState {
       break
     case 'run-halted':
       // A halt ends the run; the ticket it halted at stays as it is.
+      if (e.reason === 'error') state.error = e.message
       break
     default:
       foldTicket(state, e)

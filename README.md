@@ -97,7 +97,7 @@ groundhog init
 groundhog 57
 ```
 
-Before it touches anything, groundhog checks the tools, logins, skills and the sandbox. A dirty working tree is fine. But git checks out a branch in only one worktree at a time. So if `spec/<n>` or a `ticket/<n>` branch of the spec is checked out anywhere but in the run's own worktree, your directory included, groundhog names the branch and the directory and aborts. Switch away and start again; groundhog never switches your branch. Then it asks everything at once: the target branch and the finish (merge, PR or nothing). It asks for confirmation once more if you choose to merge straight into `main`. After that, it needs no more input.
+Before it touches anything, groundhog checks the tools, logins, skills and the sandbox. With the sandbox on, its last check runs one trivial command in it; if that fails, the start aborts with the command's output. A dirty working tree is fine. But git checks out a branch in only one worktree at a time. So if `spec/<n>` or a `ticket/<n>` branch of the spec is checked out anywhere but in the run's own worktree, your directory included, groundhog names the branch and the directory and aborts. Switch away and start again; groundhog never switches your branch. Before the questions, a note on each spec names the tickets the run cannot reach, one line per root cause, such as `#12 not released → #13, #14 unreachable`: a ticket that is not released, claimed by someone else, `ready-for-human` or blocked by an open issue outside the spec. It then also says that the finish will not run in this run. Then it asks everything at once: the target branch and the finish (merge, PR or nothing). It asks for confirmation once more if you choose to merge straight into `main`. After that, it needs no more input.
 
 ### The run's worktree
 
@@ -110,7 +110,7 @@ groundhog           # choose from the ready specs
 groundhog 57 58 61  # or name them, in the order they run
 ```
 
-Without an argument, groundhog offers every **ready spec**: an open issue with at least one ticket that is released for the agent and not claimed by someone else. All of them are preselected, oldest first. The specs form a **batch** and run one after another. Every start check runs before the first run, and the target branch and the finish apply to all of them. The batch stops at the first run that does not end with exit code `0`; the specs after it stay untouched. At the end, one line per spec shows `green`, `ready-for-human`, `aborted` or `not started`.
+Without an argument, groundhog offers every **ready spec**: an open issue with at least one ticket that is released for the agent and not claimed by someone else. All of them are preselected, oldest first. The specs form a **batch** and run one after another. Every start check runs before the first run, and the target branch and the finish apply to all of them. The batch stops at the first run that does not end with exit code `0`; the specs after it stay untouched. At the end, one line per spec shows `green`, `ready-for-human`, `halted` (exit code `1`), `aborted` (Ctrl+C) or `not started`.
 
 ## Configuration
 
@@ -132,7 +132,7 @@ Without an argument, groundhog offers every **ready spec**: an open issue with a
 | `setup`          | `[]`     | Shell commands, run once in a newly created worktree, in order. The first failing one halts the run.   |
 | `attempts`       | `3`      | Attempts per ticket, 1 to 10.                                                                          |
 | `targetBranches` | required | Branches a run may finish into. The first one is preselected.                                          |
-| `sandbox.hosts`  | `[]`     | Extra hosts the sandbox may reach, for example a private registry.                                     |
+| `sandbox.hosts`  | `[]`     | Extra hosts the sandbox may reach, for example a private registry. A malformed entry stops the start.  |
 | `sandbox.off`    | `false`  | Turns the sandbox off. You get a warning at the start, and Claude runs in auto mode instead of bypass. |
 
 groundhog reports every error in the file at once, unknown keys included, so a typo never falls back to a default without you noticing.
@@ -165,6 +165,8 @@ Each run keeps a **log** under `.git/groundhog/runs/`, outside your working tree
 ## Stopping and resuming
 
 - **One Ctrl+C does nothing**, so a stray keypress can't cost you a night. Press it twice within 5 seconds to abort cleanly. groundhog then discards the ticket's work in the worktree, leaves the worktree on `spec/<n>`, deletes the ticket branch, removes your assignment and releases the lock.
+- **A network outage or a GitHub rate limit is waited out.** A failing `gh` call, `git fetch`, `git push` or `git ls-remote` is retried with a pause that doubles from 5 seconds up to 5 minutes, for at most 30 minutes in total; from the second retry on, a warning names the call and the pause. A `gh` call is retried only for a network error, a server error or a rate limit, and creating a comment or a PR only if the request never reached GitHub. Local `git` calls are not retried. Every `git` call ends after 10 minutes at the latest and then counts as failed.
+- **A run that hits an unexpected error halts**, for example when a `git` or `gh` call fails. It releases the ticket it had taken, skips the finish, and puts the error into the log and the summary. Worktree and integration branch stay. Run the same command again to continue.
 - **After a crash, just run the same command again.** The integration branch is pushed after every green ticket, so no finished ticket is lost. Whatever a crash left in the worktree is discarded.
 - **Usage limit:** hitting it doesn't use up an attempt. groundhog waits for the reset and starts the same attempt again.
 - **Time limits:** a session gets 60 minutes and the checks get 15. Running into a limit counts as a red attempt. All `setup` commands together get 15 minutes; running into that limit halts the run like a failing command.
@@ -181,7 +183,7 @@ groundhog --version  show the version
 groundhog --help     show help
 ```
 
-Exit codes: `0` everything green, `2` at least one ticket went to a human, `1` the start or the run was aborted, `130` aborted with Ctrl+C. For several specs, it's the exit code of the last run that ran.
+Exit codes: `0` everything green, `2` at least one ticket went to a human, `1` the start was aborted or the run halted (error, no credit, failing `setup`), `130` aborted with Ctrl+C. For several specs, it's the exit code of the last run that ran.
 
 ## Development
 

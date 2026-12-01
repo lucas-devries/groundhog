@@ -120,7 +120,7 @@ test('a change in the tracker during the run applies from the next ticket on', a
   expect(order).toEqual([2, 3, 5])
 })
 
-test('a tracker error aborts the run without making a ticket red', async () => {
+test('a tracker error halts the run without making a ticket red', async () => {
   const tracker = new InMemoryTracker('me', [ticket(2), ticket(3)])
   const taskGraph = tracker.taskGraph.bind(tracker)
   let queries = 0
@@ -142,7 +142,7 @@ test('a tracker error aborts the run without making a ticket red', async () => {
     report: (e) => types.push(`${e.type} ${'ticket' in e ? e.ticket : ''}`),
   })
 
-  await expect(run).rejects.toThrow('gh: unreachable')
+  expect(await run).toMatchObject({ halted: 'error' })
   expect(types.filter((a) => a.startsWith('ticket'))).toEqual(['ticket-taken 2', 'ticket-done 2'])
   expect(tracker.ticket(3)).toMatchObject({ open: true, assignees: [] })
 })

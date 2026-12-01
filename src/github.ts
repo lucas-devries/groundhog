@@ -1,13 +1,13 @@
 import { spawn } from 'node:child_process'
-import { setTimeout } from 'node:timers/promises'
+import { type Retries, retrying } from './retry.ts'
 import { type Pr, READY_FOR_AGENT, READY_FOR_HUMAN, type Ticket, type Tracker } from './tracker.ts'
 
-/** Delays before the retries when GitHub is unreachable: three retries in a little over a minute. */
-const RETRY_DELAYS = [5_000, 15_000, 45_000]
-
-// ponytail: recognises network errors and 5xx by gh's output; an unknown pattern aborts without retry.
-const UNREACHABLE =
-  /error connecting|dial tcp|i\/o timeout|timed out|connection reset|unexpected EOF|TLS handshake|HTTP 5\d\d/i
+// ponytail: recognises network errors, 5xx and rate limits by gh's output; an unknown pattern aborts
+// without retry.
+const TRANSIENT =
+  /error connecting|dial tcp|i\/o timeout|timed out|connection reset|unexpected EOF|TLS handshake|(HTTP|status code:) (5\d\d|429)|rate limit|submitted too quickly/i
+/** Errors that show that the request never got to GitHub. */
+const NEVER_SENT = /error connecting|dial tcp|TLS handshake/i
 
 // ponytail: at most 100 sub-issues, labels, assignees and blockers per ticket, no pagination.
 const TASK_GRAPH = `query($owner: String!, $repo: String!, $spec: Int!) {
@@ -79,24 +79,27 @@ export interface OpenIssue {
   subIssues: number
 }
 
-export interface Connection {
+export interface Connection extends Retries {
   /** Working directory in the clone; `gh` reads the repo from it. */
   directory: string
-  /** Waits between retries. */
-  wait?: (ms: number) => Promise<unknown>
 }
 
 /** The tracker over GitHub Issues. Everything goes through `gh` as a subprocess; `gh` manages the token. */
 export class GitHubTracker implements Tracker {
   private constructor(
     readonly user: string,
-    private readonly connection: Connection,
+    private connection: Connection,
   ) {}
 
   /** Reads the logged-in `gh` user and returns the tracker. */
   static async connect(connection: Connection): Promise<GitHubTracker> {
     const user = await gh(connection, ['api', 'user', '--jq', '.login'])
     return new GitHubTracker(user.trim(), connection)
+  }
+
+  /** Sends the warnings about retries to `warn` from now on: each run has its own board and log. */
+  warnTo(warn: (text: string) => void) {
+    this.connection = { ...this.connection, warn }
   }
 
   async taskGraph(spec: number): Promise<Ticket[]> {
@@ -162,9 +165,8 @@ export class GitHubTracker implements Tracker {
     ])
   }
 
-  // ponytail: comment and PR are retried on network errors; if the first attempt did arrive, they exist twice.
   async comment(issue: number, text: string) {
-    await this.#gh(['issue', 'comment', String(issue), '--body-file', '-'], text)
+    await this.#create(['issue', 'comment', String(issue), '--body-file', '-'], text)
   }
 
   async createPr({ integrationBranch, targetBranch, title, body }: Pr): Promise<string> {
@@ -178,7 +180,7 @@ export class GitHubTracker implements Tracker {
       '--title',
       title,
     ]
-    return (await this.#gh([...args, '--body-file', '-'], body)).trim()
+    return (await this.#create([...args, '--body-file', '-'], body)).trim()
   }
 
   async #graphql(query: string, spec?: number) {
@@ -187,28 +189,36 @@ export class GitHubTracker implements Tracker {
     return JSON.parse(await this.#gh([...args, '-f', `query=${query}`]))
   }
 
-  #gh(args: string[], input?: string) {
-    return gh(this.connection, args, input)
+  /** A call that is safe to repeat. */
+  #gh(args: string[]) {
+    return gh(this.connection, args)
+  }
+
+  /** A call that creates something: repeated only if that cannot create it twice. */
+  #create(args: string[], input: string) {
+    return gh(this.connection, args, { input, retryOn: NEVER_SENT })
   }
 }
 
-/** Calls `gh`; if GitHub is unreachable, again after the RETRY_DELAYS, then with an error. */
+/**
+ * Calls `gh`; if GitHub is unreachable or limits the rate, again after growing pauses, at last with
+ * an error.
+ */
 async function gh(
-  { directory, wait = setTimeout }: Connection,
+  { directory, wait, warn }: Connection,
   args: string[],
-  input = '',
+  { input = '', retryOn = TRANSIENT } = {},
 ): Promise<string> {
-  for (let retry = 0; ; retry++) {
-    try {
-      return await ghProcess(directory, args, input)
-    } catch (error) {
-      const stderr = String((error as { stderr?: string }).stderr ?? '').trim()
-      const delay = RETRY_DELAYS[retry]
-      if (delay === undefined || !UNREACHABLE.test(stderr)) {
-        throw new Error(`gh ${args.slice(0, 2).join(' ')} failed: ${stderr || error}`)
-      }
-      await wait(delay)
-    }
+  const call = `gh ${args.slice(0, 2).join(' ')}`
+  const stderrOf = (error: unknown) => String((error as { stderr?: string }).stderr ?? '').trim()
+  try {
+    return await retrying(call, () => ghProcess(directory, args, input), {
+      wait,
+      warn,
+      retryable: (error) => retryOn.test(stderrOf(error)),
+    })
+  } catch (error) {
+    throw new Error(`${call} failed: ${stderrOf(error) || error}`)
   }
 }
 

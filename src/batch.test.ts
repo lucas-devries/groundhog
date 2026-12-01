@@ -1,13 +1,14 @@
 import { EventEmitter } from 'node:events'
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { Writable } from 'node:stream'
 import { expect, test, vi } from 'vitest'
 import { type ProcessAdapter, runBatch, runSpecs } from './batch.ts'
 import type { driveRun, RunInput, RunResult } from './engine.ts'
-import type { GitHubTracker } from './github.ts'
+import { GitHubTracker } from './github.ts'
 import type { Event } from './run-state.ts'
 import type { Ready, Start } from './start.ts'
+import { fakeGh } from './testing/fake-gh.ts'
 import { throwawayRepo } from './testing/throwaway-repo.ts'
 import { InMemoryTracker } from './tracker.ts'
 
@@ -35,7 +36,7 @@ test('after runs with exit code 0 the batch goes on, in order and with the posit
 
 test.each([
   { code: 2, result: 'ready-for-human' },
-  { code: 1, result: 'aborted' },
+  { code: 1, result: 'halted' },
   { code: 130, result: 'aborted' },
 ])('exit code $code stops the batch and is its exit code', async ({ code, result }) => {
   const { exitCode, overview, ran } = await batch(0, code)
@@ -110,7 +111,10 @@ function handOver(specs: number[]) {
     worktree: (spec) => `${clone}-spec-${spec}`,
     specs,
     choice: { targetBranch: 'main', finish: 'none' },
-    tracker: new InMemoryTracker('me', []) as unknown as GitHubTracker,
+    // Without the retries of the GitHub adapter there is nothing to warn about.
+    tracker: Object.assign(new InMemoryTracker('me', []), {
+      warnTo: () => {},
+    }) as unknown as GitHubTracker,
     token: 'gho_secret',
     repoUrl: 'https://github.com/o/r',
     sandbox: undefined,
@@ -166,6 +170,7 @@ test.each([
   { run: 'has a failed ticket', result: failed, code: 2 },
   { run: 'halts without credit', result: halted('credit'), code: 1 },
   { run: 'halts at a failing setup', result: halted('setup'), code: 1 },
+  { run: 'halts on an error', result: halted('error'), code: 1 },
   { run: 'is aborted', result: halted('aborted'), code: 130 },
 ])('a run that $run ends with exit code $code and releases the lock', async ({ result, code }) => {
   const { exitCode, release } = await runs([57], [() => result])
@@ -199,6 +204,38 @@ test('after a run that does not end with 0, no further spec starts', async () =>
   expect(exitCode).toBe(2)
   expect(driven.map((r) => r.spec)).toEqual([57])
   expect(output()).toContain('#57 ready-for-human\n#58 not started\n')
+})
+
+test('after a run halted on an error, the overview says halted and no further spec starts', async () => {
+  const { exitCode, driven, output } = await runs([57, 58], [() => halted('error')])
+
+  expect(exitCode).toBe(1)
+  expect(driven.map((r) => r.spec)).toEqual([57])
+  expect(output()).toContain('#57 halted\n#58 not started\n')
+})
+
+test('while a gh call waits for GitHub, the screen and the log of the run show a warning', async () => {
+  const unreachable = { error: 'error connecting to api.github.com\n', exitCode: 1 }
+  const gh = fakeGh([{ output: 'me\n' }, unreachable, unreachable, {}])
+  vi.stubEnv('PATH', `${gh.directory}${delimiter}${process.env.PATH}`)
+  const { ready } = handOver([57])
+  ready.tracker = await GitHubTracker.connect({ directory: ready.directory, wait: async () => {} })
+  const fake = fakeProcess()
+  let logDir = ''
+  const drive: typeof driveRun = async (input) => {
+    logDir = input.logDir as string
+    input.report?.(started(57))
+    await input.tracker.close(2)
+    input.report?.(finished)
+    return green
+  }
+
+  await runSpecs([57], fake.io, { start: async () => ready, drive })
+  vi.unstubAllEnvs()
+
+  const warning = 'gh issue close failed again, retrying in 10 s'
+  expect(fake.output()).toContain(`⚠ ${warning}`)
+  expect(readFileSync(join(logDir, 'run.jsonl'), 'utf8')).toContain(warning)
 })
 
 test('an abort too late for the engine still keeps the next spec from starting', async () => {

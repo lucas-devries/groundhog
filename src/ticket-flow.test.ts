@@ -26,6 +26,7 @@ async function flow(script: AgentScript[], abort = new AbortController()) {
     report: () => {},
     filter: (text) => text,
     comment: async () => {},
+    retries: {},
     discard: () => {},
   })
   return { outcome, clone }

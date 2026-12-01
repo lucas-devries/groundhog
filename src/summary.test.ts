@@ -222,3 +222,19 @@ test('the summary counts pauses at the usage limit and shows a halted ticket as 
 - #3 interrupted · Attempts 1 of 3 · Pauses 0 · Duration 10 min · Blocks 0`,
   )
 })
+
+test('the summary says in one line that the run halted on an error and which one', async () => {
+  const { clone } = throwawayRepo()
+  const tracker = new InMemoryTracker('me', [ticket(2)])
+  tracker.close = async () => {
+    throw new Error('Command failed: gh issue close\n  `HTTP 502`\n')
+  }
+
+  const { events } = await run(clone, tracker, [green])
+
+  const end = events.at(-1)
+  const summary = end?.type === 'run-finished' ? end.summary : ''
+  expect(summary).toContain("- Halted on an error: `Command failed: gh issue close · 'HTTP 502'`\n")
+  expect(summary).toContain('- Finish: None → nothing, because of an error')
+  expect(summary).toContain('- #2 interrupted')
+})

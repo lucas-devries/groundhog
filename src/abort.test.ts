@@ -219,7 +219,7 @@ test('if the local integration branch differs from the remote, the engine resets
   )
 })
 
-test('if the push of the integration branch fails as non-fast-forward, the run aborts', async () => {
+test('if the push of the integration branch fails as non-fast-forward, the run halts', async () => {
   const { clone, newClone } = throwawayRepo()
   const other = newClone()
   const a = setup()
@@ -235,7 +235,7 @@ test('if the push of the integration branch fails as non-fast-forward, the run a
     commits(3),
   ])
 
-  await expect(run).rejects.toThrow(/push/)
+  expect(await run).toMatchObject({ halted: 'error' })
   expect(a.tracker.ticket(2).open).toBe(true)
   expect(a.tracker.ticket(3).assignees).toEqual([])
 })

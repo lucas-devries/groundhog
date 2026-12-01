@@ -1,9 +1,10 @@
 import { writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
-import { afterEach, expect, test, vi } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 import { GitHubTracker } from './github.ts'
 import { fakeGh, type GhAnswer, recording } from './testing/fake-gh.ts'
 import { ownProcessGroup, reportsProcessGroup } from './testing/process-group.ts'
+import type { Pr } from './tracker.ts'
 
 afterEach(() => {
   vi.unstubAllEnvs()
@@ -165,21 +166,103 @@ test('if GitHub is briefly unreachable, the adapter retries with a delay', async
   await tracker.close(32)
 
   expect(calls()).toHaveLength(3)
-  expect(delays).toEqual([5_000, 15_000])
+  expect(delays).toEqual([5_000, 10_000])
 })
 
-test('if GitHub stays unreachable, the adapter reports the error after three retries', async () => {
+/** The pauses of a call that never gets through: 30 minutes in total. */
+const ALL_PAUSES = [
+  5_000, 10_000, 20_000, 40_000, 80_000, 160_000, 300_000, 300_000, 300_000, 300_000, 285_000,
+]
+
+test('if GitHub stays unreachable, the pause doubles up to 5 minutes, and after 30 minutes in total the call fails with the last error', async () => {
   const { tracker, delays, calls } = await connected([
-    NETWORK_ERROR,
-    NETWORK_ERROR,
+    ...Array(11).fill(NETWORK_ERROR),
     { error: 'gh: Server Error (HTTP 502)\n', exitCode: 1 },
-    NETWORK_ERROR,
     {},
   ])
 
-  await expect(tracker.taskGraph(25)).rejects.toThrow(/gh api graphql .*error connecting/s)
-  expect(calls()).toHaveLength(4)
-  expect(delays).toEqual([5_000, 15_000, 45_000])
+  await expect(tracker.taskGraph(25)).rejects.toThrow(/gh api graphql failed: .*HTTP 502/s)
+  expect(calls()).toHaveLength(12)
+  expect(delays).toEqual(ALL_PAUSES)
+  expect(delays.reduce((a, b) => a + b)).toBe(30 * 60_000)
+})
+
+// The mutations of `gh issue` report a failing status in the words of its GraphQL client.
+test.each([
+  'non-200 OK status code: 502 Bad Gateway body: "<html></html>"\n',
+  'non-200 OK status code: 429 Too Many Requests body: ""\n',
+])('a failing status of a gh issue call is retried: %s', async (error) => {
+  const { tracker, delays } = await connected([{ error, exitCode: 1 }, {}])
+
+  await tracker.close(32)
+
+  expect(delays).toEqual([5_000])
+})
+
+test.each([
+  'gh: API rate limit exceeded for user ID 1. (HTTP 403)\n',
+  'GraphQL: API rate limit already exceeded for user ID 1.\n',
+  'gh: You have exceeded a secondary rate limit. Please wait a few minutes. (HTTP 403)\n',
+  'GraphQL: was submitted too quickly (addComment)\n',
+  'gh: Too Many Requests (HTTP 429)\n',
+])('a rate-limit answer is retried the same way: %s', async (error) => {
+  const { tracker, delays } = await connected([{ error, exitCode: 1 }, { error, exitCode: 1 }, {}])
+
+  await tracker.close(32)
+
+  expect(delays).toEqual([5_000, 10_000])
+})
+
+const PR: Pr = {
+  integrationBranch: 'spec/25',
+  targetBranch: 'main',
+  title: 'Spec #25',
+  body: 'Closes #25',
+}
+const CREATIONS: [string, (tracker: GitHubTracker) => Promise<unknown>][] = [
+  ['a comment', (tracker) => tracker.comment(25, 'Done')],
+  ['a PR', (tracker) => tracker.createPr(PR)],
+]
+
+describe.each(CREATIONS)('creating %s', (_, create) => {
+  test.each([
+    NETWORK_ERROR.error,
+    'Post "https://api.github.com/graphql": dial tcp 140.82.121.6:443: connect: connection refused\n',
+    'Post "https://api.github.com/graphql": net/http: TLS handshake timeout\n',
+  ])('is retried if the request never reached GitHub: %s', async (error) => {
+    const { tracker, delays, calls } = await connected([{ error, exitCode: 1 }, {}])
+
+    await create(tracker)
+
+    expect(calls()).toHaveLength(2)
+    expect(delays).toEqual([5_000])
+  })
+
+  test.each([
+    'gh: Server Error (HTTP 502)\n',
+    'Post "https://api.github.com/graphql": read tcp 10.0.0.2:5->140.82.121.6:443: i/o timeout\n',
+    'Post "https://api.github.com/graphql": unexpected EOF\n',
+    'GraphQL: was submitted too quickly (addComment)\n',
+  ])('fails without a retry if the request may have arrived: %s', async (error) => {
+    const { tracker, delays, calls } = await connected([{ error, exitCode: 1 }, {}])
+
+    await expect(create(tracker)).rejects.toThrow(error.trim())
+    expect(calls()).toHaveLength(1)
+    expect(delays).toEqual([])
+  })
+})
+
+test('each retry after the first reports a warning that names the call and the pause', async () => {
+  const { tracker } = await connected([NETWORK_ERROR, NETWORK_ERROR, NETWORK_ERROR, {}])
+  const warnings: string[] = []
+  tracker.warnTo((text) => warnings.push(text))
+
+  await tracker.close(32)
+
+  expect(warnings).toEqual([
+    'gh issue close failed again, retrying in 10 s',
+    'gh issue close failed again, retrying in 20 s',
+  ])
 })
 
 test('an answer from GitHub such as a missing issue is not retried', async () => {

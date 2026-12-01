@@ -1,12 +1,17 @@
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { expect, vi } from 'vitest'
 
 /** What the fake `claude` does on a call. */
 export interface ClaudeAnswer {
   /** File from `recordings/` whose lines go to stdout. */
   recording?: string
   exitCode?: number
+  /** Shell command that runs first, with the output of `claude`. */
+  first?: string
+  /** Written to stdout after the recording, without a line break. */
+  unfinished?: string
   /** Starts a child (`sleep`) and never ends; the child's PID is in the call. */
   hangs?: boolean
 }
@@ -24,7 +29,7 @@ export interface ClaudeCall {
 const SCRIPT = `#!/usr/bin/env node
 const fs = require('node:fs')
 const path = require('node:path')
-const { spawn } = require('node:child_process')
+const { execSync, spawn } = require('node:child_process')
 const log = path.join(__dirname, 'calls.jsonl')
 const n = fs.readFileSync(log, 'utf8').split('\\n').filter(Boolean).length
 const answer = JSON.parse(fs.readFileSync(path.join(__dirname, 'answers.json'), 'utf8'))[n]
@@ -38,16 +43,23 @@ if (!answer) {
   process.stderr.write('fake claude: no answer for call ' + (n + 1))
   process.exit(99)
 }
+if (answer.first) execSync(answer.first, { stdio: 'inherit' })
+if (answer.recording) process.stdout.write(fs.readFileSync(answer.recording))
+if (answer.unfinished) process.stdout.write(answer.unfinished)
 if (answer.hangs) {
   call.child = spawn('sleep', ['1000'], { stdio: 'ignore' }).pid
   fs.appendFileSync(log, JSON.stringify(call) + '\\n')
   setInterval(() => {}, 1000)
 } else {
   fs.appendFileSync(log, JSON.stringify(call) + '\\n')
-  if (answer.recording) process.stdout.write(fs.readFileSync(answer.recording))
   process.stdout.write('', () => process.exit(answer.exitCode ?? 0))
 }
 `
+
+/** Resolves once the first call, one that `hangs`, is past its `first` command and logged. */
+export function untilHanging(calls: () => ClaudeCall[]) {
+  return vi.waitFor(() => expect(calls()[0]?.child).toBeDefined(), { timeout: 5_000 })
+}
 
 /**
  * A `claude` that plays recorded `stream-json` outputs in order and records every call.

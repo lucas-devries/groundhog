@@ -6,6 +6,14 @@ All notable changes to groundhog. The format follows [Keep a Changelog](https://
 
 ### Changed
 
+- **The start names the tickets the run cannot reach.** The note about the run has one line per root cause: a ticket that is not released, claimed by someone else, `ready-for-human` or blocked by an open issue outside the spec, followed by every ticket that depends on it. One more line says that the finish will not run in this run. It replaces the `will not be touched` line, and the start asks nothing more than before.
+- **The start checks that the sandbox really starts.** With the sandbox on, it runs one trivial command in the sandbox after the other start checks. If that fails, the start aborts with the command's output, before any ticket is touched. With `sandbox.off` nothing changes.
+- **`sandbox.hosts` is checked at the start.** An entry the sandbox runtime would refuse, such as `https://example.com` or `*`, is reported with every other error of `groundhog.json`.
+- **`git` network calls bridge an outage.** A failing `git fetch`, `git push` or `git ls-remote` no longer ends the run at the first error. It is retried with the same pauses as a `gh` call, for at most 30 minutes in total, with the same warning from the second retry on. Local `git` calls are not retried.
+- **Time limit for `git`.** Every `git` call ends after 10 minutes at the latest and then counts as failed, so a dead connection cannot block a run forever.
+- **`gh` calls bridge a long outage and rate limits.** A call that fails on a network error, a 5xx or a rate limit is retried with a pause that doubles from 5 seconds up to 5 minutes, for at most 30 minutes in total. From the second retry on, a warning on the board and in the log names the call and the pause. Creating a comment or a PR is retried only if the request never reached GitHub, so neither is created twice. On a full board, the oldest warnings now give way to the newest.
+- **A run halts on an unexpected error.** A failing `git` or `gh` step no longer crashes the run. It releases the ticket it had taken, skips the finish, and names the error on the screen, in the log and in the summary. Run the same command again to continue.
+- **`halted` in the batch overview.** A run with exit code `1` is now listed as `halted`; `aborted` is left for Ctrl+C.
 - **Attempt separator on the board.** Each attempt starts after an empty line with a bold line across the window that names the ticket, its title and the attempt.
 - **Footer of the board.** It shows the ticket, the attempt from the second on and the whole minutes since the ticket was taken, and on the right the keys that scroll and abort. Where both do not fit, only `^C abort` stays, or no key at all.
 - **Header of the board.** It shows the version, the spec with its place in the batch, the target branch and the finish, then a progress bar, the count of done tickets and the minutes the run has taken. It is bold instead of faint. In a narrow window the bar goes before the count and the time. The time changes only when the board redraws; the first line of the continuous output stays as it was.
@@ -20,6 +28,8 @@ All notable changes to groundhog. The format follows [Keep a Changelog](https://
 
 ### Fixed
 
+- **A process that holds the output open.** A session, a check or a `setup` command ends when its process exits, even if a process it started keeps its output open; what was written until then is kept. So their time limits take effect in this case too, and pressing Ctrl+C twice ends such a session.
+- **A hanging usage question.** The call that asks Claude for the usage limit ends after 2 minutes, or when you abort the run. It then counts as no answer.
 - **Wide characters on the board.** The board measures lines in terminal cells, so a line with Chinese, Japanese or emoji is wrapped or cut to the width of the window without cutting a character in half.
 - **Last column of the board.** The `…` of a cut line shows again, and the rules reach the edge of the window.
 - **Selecting text on the board.** The board no longer captures the mouse, so you can select and copy text as in any other program. The mouse wheel still scrolls the transcript, in terminals with alternate scroll mode.
