@@ -3,7 +3,7 @@ import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import { Writable } from 'node:stream'
 import { expect, test, vi } from 'vitest'
-import { MASCOT, type ProcessAdapter, runBatch, runSpecs } from './batch.ts'
+import { type ProcessAdapter, runBatch, runSpecs } from './batch.ts'
 import type { driveRun, RunInput, RunResult } from './engine.ts'
 import { GitHubTracker } from './github.ts'
 import type { Event } from './run-state.ts'
@@ -385,16 +385,6 @@ test.each([
 
   expect(fake.output()).toContain(end.message)
   expect(drive).not.toHaveBeenCalled()
-})
-
-test.each([true, false])('the mascot greets on a terminal only (terminal: %s)', async (isTTY) => {
-  const fake = fakeProcess({ isTTY })
-  const start = async (): Promise<Start> => ({ ok: false, exitCode: 0, message: 'Nothing to do.' })
-
-  await runSpecs([57], fake.io, { start })
-
-  expect(fake.output().startsWith(MASCOT)).toBe(isTTY)
-  expect(fake.output().includes('▀')).toBe(isTTY)
 })
 
 test('Herdr hears of the start, of every run and ticket, and is released at the end of the process', async () => {

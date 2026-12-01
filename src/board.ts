@@ -12,6 +12,7 @@ import {
   style,
   timeOfDay,
 } from './display.ts'
+import { MASCOT, MASCOT_WIDTH } from './mascot.ts'
 import {
   type Event,
   fold,
@@ -54,6 +55,12 @@ const ROWS_MAX = 6
 const PREFIX = /^ *(?:\d+ (?:[+-] | {2}) *|(?:(?:━━|[⏺⎿│✘✔⚠⛔⏸↑↳■▶]) +)*)/
 
 const CTRL_C = 0x03
+
+/** Cells between the header and task-graph and the mascot on their right. */
+const MASCOT_GAP = 2
+
+/** The window the mascot needs: narrower or lower, the board goes without it. */
+const MASCOT_MIN = { width: 70, height: 2 * MASCOT.length }
 
 /** Cells of the progress bar in the header. */
 const BAR = 12
@@ -351,16 +358,25 @@ export function board(options: BoardOptions = {}, plan: Section[] = []) {
   const screen = (width: number, height: number, now: number): string[] => {
     const rule = s.dim('─'.repeat(width))
     const half = Math.floor(height / 2)
-    const head = [header(width, now), '']
-    const { graph, staying } = taskGraph(half - head.length - warnings.length, width)
+    // The mascot stands right of the header and the task-graph, in colour and where there is room.
+    const mascot = options.color && width >= MASCOT_MIN.width && height >= MASCOT_MIN.height
+    const beside = mascot ? width - MASCOT_WIDTH - MASCOT_GAP : width
+    const head = [header(beside, now), '']
+    const { graph, staying } = taskGraph(half - head.length - warnings.length, beside)
     // Warnings give way to the cap, the oldest first; only tickets that must stay may exceed it.
     const limit = staying ? Math.max(half, head.length + graph.length) : half
     const fit = Math.max(0, limit - head.length - graph.length)
     const newest = warnings.slice(Math.max(0, warnings.length - fit))
-    const top = [...[...head, ...graph, ...newest].slice(0, limit), rule].slice(
-      0,
-      Math.max(0, height - 2),
-    )
+    const upper = [...head, ...graph, ...newest].slice(0, limit)
+    const withMascot = mascot
+      ? Array.from({ length: Math.max(upper.length, MASCOT.length) }, (_, i) => {
+          const left = truncate(upper[i] ?? '', beside)
+          const figure = MASCOT[i]
+          if (!figure) return left
+          return `${left}${' '.repeat(beside - stringWidth(left) + MASCOT_GAP)}${figure}`
+        })
+      : upper
+    const top = [...withMascot, rule].slice(0, Math.max(0, height - 2))
     room = Math.max(0, height - 2 - top.length)
     columns = width
     const from = atWidth(anchor ?? liveTop())

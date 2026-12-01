@@ -1,8 +1,10 @@
 import { EventEmitter } from 'node:events'
 import { readFileSync } from 'node:fs'
+import { stripVTControlCharacters } from 'node:util'
 import { expect, test, vi } from 'vitest'
 import { board, showBoard } from './board.ts'
 import { MINUTE, manualClock } from './clock.ts'
+import { MASCOT, MASCOT_WIDTH } from './mascot.ts'
 import type { Event } from './run-state.ts'
 import { frontierState, type Ticket } from './tracker.ts'
 
@@ -742,6 +744,36 @@ test('with colours, every row of a wrapped line carries its colour', () => {
     '\x1b[2m  ↑ spec/25-theme\x1b[0m',
     '\x1b[2m    pushed: abc1234\x1b[0m',
   ])
+})
+
+test('with colours and room, the mascot stands right of the header and the task-graph', () => {
+  const plain = (l: string) => stripVTControlCharacters(l)
+  const withMascot = (color: boolean, width: number, height: number) => {
+    const b = board({ color })
+    b.report(started)
+    b.report(graph(ticket(27, { title: 'Theme' })))
+    return b.screen(width, height, NOW)
+  }
+  const s = withMascot(true, 80, 20)
+  // Header, empty line and one ticket are fewer lines than the mascot: the rule comes after it.
+  MASCOT.forEach((line, i) => {
+    expect(s[i]?.endsWith(line)).toBe(true)
+  })
+  expect(plain(s[MASCOT.length] as string)).toBe('─'.repeat(80))
+  const beside = 80 - MASCOT_WIDTH - 2
+  expect(plain(s[0] as string).slice(0, beside)).toMatch(
+    /^groundhog 1\.2\.3 {2}Spec #25.* 0\/1 done · \d+m$/,
+  )
+  expect(plain(s[2] as string).slice(0, beside)).toMatch(/^ {2}· #27 {2}Theme +waiting {2}$/)
+  // No line is wider than the window.
+  expect(Math.max(...s.map((l) => plain(l).length))).toBe(80)
+  // Without colours, in a narrow or in a low window the board goes without it.
+  for (const [color, width, height] of [
+    [false, 80, 20],
+    [true, 69, 20],
+    [true, 80, 9],
+  ] as const)
+    expect(withMascot(color, width, height).join('')).not.toContain('▀')
 })
 
 test('the board holds the last 10,000 transcript lines and drops older ones', () => {
