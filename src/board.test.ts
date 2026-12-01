@@ -636,7 +636,7 @@ function terminal(isTTY = true) {
 
 test('in the terminal: alternate screen, redrawn on event and resize, closing lines on the normal screen', () => {
   const { out, written, show } = terminal()
-  const { report } = show('/repo/.git/groundhog/runs/x')
+  const { report, close } = show('/repo/.git/groundhog/runs/x')
   expect(written.splice(0, 2)).toEqual(['\x1b[?1049h\x1b[?25l\x1b[?7l', '\x1b[?1002h\x1b[?1006h'])
 
   report(started)
@@ -648,6 +648,12 @@ test('in the terminal: alternate screen, redrawn on event and resize, closing li
 
   written.length = 0
   report({ type: 'run-finished', finish: { type: 'none' }, summary: '# Summary', time: 0 })
+  // The board stays and draws once more; the closing lines go into its transcript.
+  expect(written).toHaveLength(1)
+  expect(written[0]).not.toContain('\x1b[?1049l')
+
+  written.length = 0
+  close()
   expect(written.slice(0, 2)).toEqual(['\x1b[?1006l\x1b[?1002l', '\x1b[?7h\x1b[?25h\x1b[?1049l'])
   expect(written).toContain('# Summary\n')
   expect(written.at(-1)).toBe('Summary: /repo/.git/groundhog/runs/x/summary.md\n')
@@ -655,6 +661,70 @@ test('in the terminal: alternate screen, redrawn on event and resize, closing li
   // Afterwards nothing draws over the closing lines any more.
   out.emit('resize')
   expect(written.at(-1)).toBe('Summary: /repo/.git/groundhog/runs/x/summary.md\n')
+})
+
+test.each([
+  ['q', 'q'],
+  ['Esc', '\x1b'],
+  ['Ctrl+C', '\x03'],
+])(
+  'in the terminal: after the batch the board stays until %s, then the overview follows the closing lines',
+  async (_, key) => {
+    const { out, input, written, show, interrupts } = terminal()
+    out.rows = 12
+    out.columns = 60
+    const { report, finish } = show()
+    report(started)
+    report({ type: 'run-finished', finish: { type: 'none' }, summary: '# Summary', time: 0 })
+    let left = false
+    const leaving = finish(['#25 ready-for-human'], 2).then(() => {
+      left = true
+    })
+    await Promise.resolve()
+    expect(left).toBe(false)
+    expect(written.at(-1)).toContain('✘ Finished · ready-for-human\x1b[0m · q to quit')
+    expect(written.at(-1)).toContain('Integration branch')
+    expect(written.at(-1)).toContain('#25 ready-for-human')
+
+    // Scrolling and other keys keep the board.
+    for (const other of [KEY.up, 'x', '\x1b[A\x1b']) input.emit('data', Buffer.from(other))
+    await Promise.resolve()
+    expect(left).toBe(false)
+
+    input.emit('data', Buffer.from(key))
+    await leaving
+    // Ctrl+C leaves the board; no run is there any more to abort.
+    expect(interrupts()).toBe(0)
+    const normal = written.join('').split('\x1b[?1049l').at(-1)
+    expect(normal).toContain('# Summary\n')
+    expect(normal?.endsWith('#25 ready-for-human\n')).toBe(true)
+    expect(input.listenerCount('data')).toBe(0)
+  },
+)
+
+test('in the terminal: without a terminal on stdin, or after an error closed it, the board does not wait', async () => {
+  for (const early of [false, true]) {
+    const { written, show } = terminal(early)
+    const { report, close, finish } = show()
+    report(started)
+    if (early) close()
+    await finish(['#25 aborted'], 1)
+    expect(written.at(-1)).toBe('#25 aborted\n')
+  }
+})
+
+test('the footer names the outcome of the batch by its exit code', () => {
+  for (const [code, outcome] of [
+    [0, '✔ Finished'],
+    [2, '✘ Finished · ready-for-human'],
+    [130, '■ Aborted'],
+    [1, '✘ Halted'],
+  ] as const) {
+    const b = board()
+    b.report(started)
+    b.end([], code)
+    expect(b.screen(60, 14).at(-1)).toBe(`${outcome} · q to quit`)
+  }
 })
 
 test('in the terminal: reads keys in raw mode, redraws on each, hands Ctrl+C on, until it closes', () => {
@@ -691,14 +761,16 @@ test('in the terminal: reads keys in raw mode, redraws on each, hands Ctrl+C on,
   expect(input.listenerCount('data')).toBe(0)
 })
 
-test('in the terminal: the end of the run and the exit of the process leave raw mode and mouse reporting', () => {
+test('in the terminal: quitting after the batch and the exit of the process leave raw mode and mouse reporting', () => {
   for (const end of ['run', 'exit']) {
-    const { written, stdin, show } = terminal()
+    const { input, written, stdin, show } = terminal()
     const before = process.listeners('exit')
-    const { report } = show()
-    if (end === 'run')
+    const { report, finish } = show()
+    if (end === 'run') {
       report({ type: 'run-finished', finish: { type: 'none' }, summary: '', time: 0 })
-    else for (const l of process.listeners('exit')) if (!before.includes(l)) (l as () => void)()
+      void finish([], 0)
+      input.emit('data', Buffer.from('q'))
+    } else for (const l of process.listeners('exit')) if (!before.includes(l)) (l as () => void)()
     expect(stdin.slice(-2)).toEqual(['raw false', 'pause'])
     expect(written.join('')).toContain('\x1b[?1006l\x1b[?1002l')
   }
@@ -724,6 +796,7 @@ test('in the terminal: a failing setup stays readable on the normal screen after
     summary: '# Summary',
     time: 0,
   })
+  board.close()
 
   const normal = written.join('').split('\x1b[?1049l').at(-1)
   expect(normal).toContain('Setup: npm ci')

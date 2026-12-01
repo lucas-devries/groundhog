@@ -53,9 +53,11 @@ test('a batch of one has no overview', async () => {
 function fakeProcess({
   env = {},
   isTTY = false,
+  stdin = { isTTY: false } as NodeJS.ReadStream,
 }: {
   env?: NodeJS.ProcessEnv
   isTTY?: boolean
+  stdin?: NodeJS.ReadStream
 } = {}) {
   const events = new EventEmitter()
   const written: string[] = []
@@ -69,7 +71,7 @@ function fakeProcess({
   })
   const io: ProcessAdapter = {
     env,
-    stdin: { isTTY: false } as NodeJS.ReadStream,
+    stdin,
     stdout: Object.assign(stdout, {
       isTTY,
       columns: 80,
@@ -277,20 +279,29 @@ test('every run of the batch has its own log and continuous output', async () =>
   expect(output()).toContain('#57 green\n#58 green\n')
 })
 
-test('if the log of a run cannot be opened, the run aborts with exit code 1', async () => {
-  const error = vi.spyOn(console, 'error').mockImplementation(() => {})
-  const fake = fakeProcess()
-  const { ready, release } = handOver([57])
-  writeFileSync(join(ready.directory, '.git/groundhog'), 'not a folder')
-  const drive = vi.fn<typeof driveRun>()
+test.each([false, true])(
+  'if the log of a run cannot be opened, the run aborts with exit code 1 (terminal: %s)',
+  async (isTTY) => {
+    const fake = fakeProcess({ isTTY })
+    /** Whether the board had left the screen when the error was written. */
+    const left: boolean[] = []
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {
+      left.push(!fake.output().includes('\x1b[?1049h') || fake.output().includes('\x1b[?1049l'))
+    })
+    const { ready, release } = handOver([57])
+    writeFileSync(join(ready.directory, '.git/groundhog'), 'not a folder')
+    const drive = vi.fn<typeof driveRun>()
 
-  expect(await runSpecs([57], fake.io, { start: async () => ready, drive })).toBe(1)
+    expect(await runSpecs([57], fake.io, { start: async () => ready, drive })).toBe(1)
 
-  expect(drive).not.toHaveBeenCalled()
-  expect(error.mock.calls[0]?.[0]).toMatch(/^groundhog: run aborted: ENOTDIR/)
-  expect(release).toHaveBeenCalledOnce()
-  error.mockRestore()
-})
+    expect(drive).not.toHaveBeenCalled()
+    expect(error.mock.calls[0]?.[0]).toMatch(/^groundhog: run aborted: ENOTDIR/)
+    // On the board the message must land on the normal screen.
+    expect(left).toEqual([true])
+    expect(release).toHaveBeenCalledOnce()
+    error.mockRestore()
+  },
+)
 
 test.each([
   { exitCode: 0, message: 'groundhog v9.9.9 is installed.' },
@@ -323,12 +334,53 @@ test('Herdr hears of the start, of every run and ticket, and is released at the 
   expect(told()).toEqual([
     ['report-agent', 'Spec #57'],
     ['report-agent', 'Ticket #2'],
+    ['report-agent', 'Spec #57 done'],
     ['report-agent', 'Spec #58'],
     ['report-agent', 'Ticket #3'],
+    ['report-agent', 'Spec #58 done'],
   ])
   const states = [...fake.output().matchAll(/\]7501;state=(\w+)/g)].map((m) => m[1])
   expect(states).toEqual(['blocked', 'working', 'working', 'done', 'working', 'working', 'done'])
   fake.send('exit')
   expect(told().at(-1)?.[0]).toBe('release-agent')
-  expect(told()).toHaveLength(5)
+  expect(told()).toHaveLength(7)
 })
+
+test.each(['q', 'SIGTERM'] as const)(
+  'in a terminal one board lasts the whole batch and stays until %s; the lock is free meanwhile',
+  async (leave) => {
+    const keys = Object.assign(new EventEmitter(), {
+      isTTY: true,
+      setRawMode: () => {},
+      resume: () => {},
+      pause: () => {},
+    })
+    const fake = fakeProcess({ isTTY: true, stdin: keys as unknown as NodeJS.ReadStream })
+    const { ready, release } = handOver([57, 58])
+    let done = false
+    const script = [green, failed]
+    const drive: typeof driveRun = async (input) => {
+      input.report?.(started(input.spec))
+      input.report?.(finished)
+      return script.shift() as RunResult
+    }
+    const batch = runSpecs([57, 58], fake.io, { start: async () => ready, drive }).then((code) => {
+      done = true
+      return code
+    })
+    await vi.waitFor(() => expect(fake.output()).toContain('q to quit'))
+    expect(done).toBe(false)
+    expect(release).toHaveBeenCalledOnce()
+    expect(fake.output().split('\x1b[?1049h')).toHaveLength(2)
+    expect(fake.output()).not.toContain('\x1b[?1049l')
+
+    if (leave === 'q') keys.emit('data', Buffer.from('q'))
+    else fake.send(leave)
+    expect(await batch).toBe(2)
+    expect(fake.listeners('SIGTERM')).toBe(0)
+    expect(release).toHaveBeenCalledOnce()
+    const normal = fake.output().split('\x1b[?1049l')
+    expect(normal).toHaveLength(2)
+    expect(normal[1]?.trimEnd().endsWith('#57 green\n#58 ready-for-human')).toBe(true)
+  },
+)

@@ -171,12 +171,31 @@ function calls(events: Event[]): string[][] {
 }
 const id = ['--source', 'custom:groundhog', '--agent', 'groundhog']
 
-test('in Herdr groundhog is agent groundhog: working from the start, the message names the ticket, released at the end', () => {
+test('in Herdr groundhog is agent groundhog: working from the start, the message names the ticket, idle at the end, released on quit', () => {
   expect(calls([started, graph(ticket(2)), taken(2), done(2), finished])).toEqual([
     ['pane', 'report-agent', 'w1:p1', ...id, '--state', 'working', '--message', 'Spec #25'],
     ['pane', 'report-agent', 'w1:p1', ...id, '--state', 'working', '--message', 'Ticket #2'],
+    ['pane', 'report-agent', 'w1:p1', ...id, '--state', 'idle', '--message', 'Spec #25 done'],
     ['pane', 'release-agent', 'w1:p1', ...id],
   ])
+})
+
+test('at the end of a run the Herdr pane hears its outcome, and hc hears error unless it is done', () => {
+  const ending = (finish: unknown) => ({ ...finished, finish }) as Event
+  for (const [events, message, hc] of [
+    [[started, finished], 'done', 'done'],
+    [[started, graph(ticket(2)), taken(2), failed(2), finished], 'ready-for-human', 'error'],
+    [[started, ending({ type: 'skipped', reason: 'aborted' })], 'aborted', 'idle'],
+    [[started, ending({ type: 'skipped', reason: 'setup failed' })], 'halted', 'error'],
+    [[started, ending({ type: 'skipped', reason: 'tickets open' })], 'halted', 'error'],
+    [[started, ending({ type: 'conflict' })], 'conflict', 'error'],
+  ] as const) {
+    const pane = calls([...events])
+      .at(-2)
+      ?.slice(-4)
+    expect(pane).toEqual(['--state', 'idle', '--message', `Spec #25 ${message}`])
+    expect(sequences([...events]).at(-1)).toContain(`state=${hc}:`)
+  }
 })
 
 test('the herdr CLI is HERDR_BIN_PATH or herdr, silent and with a time limit', () => {

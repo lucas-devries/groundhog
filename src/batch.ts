@@ -74,18 +74,48 @@ export async function runSpecs(
     else p.cancel(ready.message, output)
     return ready.exitCode
   }
+  let shown: BoardOnScreen | undefined
+  let result: Awaited<ReturnType<typeof runBatch>>
   try {
     // One board for the whole batch, so the tickets of every spec stay in view.
     const model = io.stdout.isTTY ? board({ color: true }, await plan(ready)) : undefined
-    const { exitCode, overview } = await runBatch(ready.specs, (spec, position) =>
-      run({ ready, spec, position, io, report: herdr.report, model, drive }),
+    /** Where Ctrl+C on the board goes: the abort of the current run. */
+    let interrupt = () => {}
+    const screen = model && {
+      model,
+      ...showBoard(io.stdout, io.stdin, () => interrupt(), model),
+      onInterrupt: (to: () => void) => {
+        interrupt = to
+      },
+    }
+    shown = screen
+    result = await runBatch(ready.specs, (spec, position) =>
+      run({ ready, spec, position, io, report: herdr.report, shown: screen, drive }),
     )
-    for (const line of overview) io.stdout.write(`${line}\n`)
-    return exitCode
   } finally {
+    // No run works any more: the lock is free while the board waits for the human.
     ready.release()
   }
+  const { exitCode, overview } = result
+  if (!shown) {
+    for (const line of overview) io.stdout.write(`${line}\n`)
+    return exitCode
+  }
+  // A signal while the board waits leaves it like q, so 'exit' still releases Herdr.
+  const leave = shown.close
+  for (const s of SIGNALS) io.on(s, leave)
+  await shown.finish(overview, exitCode)
+  for (const s of SIGNALS) io.off(s, leave)
+  return exitCode
 }
+
+/** The board of the batch on the screen, with where Ctrl+C goes during the current run. */
+type BoardOnScreen = ReturnType<typeof showBoard> & {
+  model: ReturnType<typeof board>
+  onInterrupt: (to: () => void) => void
+}
+
+const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
 
 /**
  * Runs the specs of a batch one after another and stops at the first run that does not end with
@@ -136,7 +166,7 @@ async function run({
   position,
   io,
   report,
-  model,
+  shown,
   drive,
 }: {
   ready: Ready
@@ -145,14 +175,13 @@ async function run({
   io: ProcessAdapter
   /** Gets every event after the display. */
   report: (e: Event) => void
-  /** The board of the batch; without a terminal there is none. */
-  model: ReturnType<typeof board> | undefined
+  /** The board of the batch on the screen; without a terminal there is none. */
+  shown: BoardOnScreen | undefined
   drive: typeof driveRun
 }): Promise<number> {
   let show: (e: Event) => void = () => {}
   /** Leaves the board, so that an error message stays on the normal screen. */
-  let close = () => {}
-  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
+  const close = shown?.close ?? (() => {})
   let receive = (_: NodeJS.Signals) => {}
   try {
     const { directory, config, token } = ready
@@ -165,12 +194,10 @@ async function run({
         report(e)
       },
     })
-    if (model) {
+    if (shown) {
       // In raw mode Ctrl+C is a byte on stdin; it counts like SIGINT.
-      const interrupt = () => receive('SIGINT')
-      model.next({ logDir: log.path, position })
-      const shown = showBoard(io.stdout, io.stdin, interrupt, model)
-      close = shown.close
+      shown.onInterrupt(() => receive('SIGINT'))
+      shown.model.next({ logDir: log.path, position })
       show = shown.report
     } else {
       const lines = display({ logDir: log.path, position })
@@ -188,7 +215,7 @@ async function run({
       },
     })
     receive = guard.receive
-    for (const s of signals) io.on(s, receive)
+    for (const s of SIGNALS) io.on(s, receive)
     const result = await drive({
       spec,
       choice: ready.choice,
@@ -216,7 +243,9 @@ async function run({
     console.error(`groundhog: run aborted: ${(error as Error).message}`)
     return 1
   } finally {
-    for (const s of signals) io.off(s, receive)
+    for (const s of SIGNALS) io.off(s, receive)
+    // Between the runs, Ctrl+C on the board reaches no run.
+    shown?.onInterrupt(() => {})
   }
 }
 

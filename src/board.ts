@@ -22,6 +22,9 @@ const TRANSCRIPT_MAX = 10_000
 
 const CTRL_C = 0x03
 
+/** Keys that leave the board once the batch is over: q, Q and a lone Esc; Ctrl+C as well. */
+const QUIT = new Set(['q', 'Q', '\x1b'])
+
 /** Lines one notch of the mouse wheel moves by. */
 const WHEEL_LINES = 3
 
@@ -103,7 +106,8 @@ export function board(options: BoardOptions = {}, plan: Section[] = []) {
         append(added)
         break
       case 'run-finished':
-        // The board is gone after this event; the failing command must stay readable.
+        append(added)
+        // The closing lines on the normal screen; the failing command must stay readable there.
         return [...setupLines, ...added]
       case 'warning':
         warnings.push(...added)
@@ -210,12 +214,29 @@ export function board(options: BoardOptions = {}, plan: Section[] = []) {
     return [...top, ...middle, rule, bottom].map((l) => truncate(l, width))
   }
 
+  /**
+   * The batch is over: the overview goes below the transcript and the footer names the outcome
+   * by the exit code of the batch, until the human leaves the board.
+   */
+  const end = (overview: string[], exitCode: number) => {
+    if (overview.length) append(['', ...overview])
+    const outcome =
+      exitCode === 0
+        ? s.green('✔ Finished')
+        : exitCode === 2
+          ? s.red('✘ Finished · ready-for-human')
+          : exitCode === 130
+            ? s.yellow('■ Aborted')
+            : s.red('✘ Halted')
+    footer = `${outcome} · q to quit`
+  }
+
   /** Hands the board the options of the next run of the batch, before its first event. */
   const next = (run: Omit<BoardOptions, 'color'>) => {
     lines = display({ ...options, ...run, width: Number.POSITIVE_INFINITY })
   }
 
-  return { report, input, screen, next }
+  return { report, input, screen, next, end }
 }
 
 /** ` · Attempt n of m` from the second attempt on; the first is just running. */
@@ -286,9 +307,10 @@ function truncate(line: string, width: number): string {
 /**
  * Shows the board in the terminal `out` (alternate screen) and redraws it on every event, every
  * input and every resize. Keys and the mouse wheel are read from `input` in raw mode, where Ctrl+C
- * sends no SIGINT: it goes to `interrupt` instead. At the end of the run it returns to the normal
- * screen and writes the closing lines there: summary, integration branch, finish. `b` is the
- * board to show; in a batch the same one for every run, so it keeps the tickets and transcripts.
+ * sends no SIGINT: it goes to `interrupt` instead. One board lasts the whole batch. `finish`
+ * keeps it on the screen until the human quits with q, Esc or Ctrl+C. Leaving it returns to the
+ * normal screen and writes the closing lines of every run there: summary, integration branch,
+ * finish, and the overview of the batch.
  */
 export function showBoard(
   out: NodeJS.WriteStream,
@@ -297,6 +319,10 @@ export function showBoard(
   b: ReturnType<typeof board>,
 ) {
   let active = true
+  /** The closing lines of every run so far, for the normal screen. */
+  const closing: string[] = []
+  /** Ends the wait of `finish`; set while the board waits for the human. */
+  let waiting: (() => void) | undefined
   const draw = () => {
     const lines = b.screen(out.columns || 100, out.rows || 30)
     if (active) out.write(`\x1b[H${lines.join('\x1b[K\n')}\x1b[K\x1b[J`)
@@ -304,6 +330,7 @@ export function showBoard(
   const read = (data: Buffer) => {
     b.input(data)
     draw()
+    if (waiting && (QUIT.has(String(data)) || data.includes(CTRL_C))) return close()
     for (const byte of data) if (byte === CTRL_C) interrupt()
   }
   /** Back to the normal screen; also before an error message, so it stays visible. */
@@ -322,6 +349,8 @@ export function showBoard(
       input.pause()
     }
     out.write('\x1b[?7h\x1b[?25h\x1b[?1049l')
+    for (const l of closing) out.write(`${l}\n`)
+    waiting?.()
   }
   // Alternate screen, cursor off, no line wrap: whatever is too wide despite truncation
   // (double-width characters) the terminal cuts off instead of shifting the board.
@@ -336,9 +365,26 @@ export function showBoard(
   }
   const report = (e: Event) => {
     const lines = b.report(e)
-    if (e.type !== 'run-finished') return draw()
-    close()
-    for (const l of lines) out.write(`${l}\n`)
+    if (e.type === 'run-finished') closing.push(...lines)
+    draw()
   }
-  return { report, close }
+  /** Ends the batch on the board and resolves once it is closed: by q, Esc, Ctrl+C or `close`. */
+  const finish = (overview: string[], exitCode: number) =>
+    new Promise<void>((resolve) => {
+      // A board closed early (an error) has written its closing lines already.
+      if (!active) {
+        for (const l of overview) out.write(`${l}\n`)
+        return resolve()
+      }
+      closing.push(...overview)
+      // Without keys on stdin nobody could leave the board.
+      if (!input.isTTY) {
+        close()
+        return resolve()
+      }
+      b.end(overview, exitCode)
+      waiting = resolve
+      draw()
+    })
+  return { report, close, finish }
 }

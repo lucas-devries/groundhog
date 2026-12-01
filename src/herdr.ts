@@ -35,7 +35,7 @@ export function herdrReporter({
 }): {
   report: (e: Event) => void
   /**
-   * At the end of the process: frees the pane again, if groundhog ever reported to it, and turns a
+   * When groundhog exits, on a board only after the human quits it: frees the pane again, if groundhog ever reported to it, and turns a
    * report to hc that still says working or blocked into idle. hc keeps a report until the
    * terminal closes, not until groundhog exits. A done or error from the end of the run stays.
    */
@@ -81,11 +81,24 @@ export function herdrReporter({
       if (e.type === 'run-started') working(spec, progress)
       if (e.type === 'ticket-taken') working(`Ticket #${e.ticket}`, progress)
       if (e.type !== 'run-finished') return
-      if (e.finish.type === 'skipped' && e.finish.reason === 'aborted') {
-        return osc('idle', `${spec} aborted`, progress)
-      }
+      const f = e.finish
       const failed = [...tickets.values()].some((t) => t.status === 'failed')
-      osc(failed ? 'error' : 'done', spec, progress)
+      const outcome =
+        f.type === 'skipped' && f.reason === 'aborted'
+          ? 'aborted'
+          : failed
+            ? 'ready-for-human'
+            : f.type === 'skipped'
+              ? 'halted'
+              : f.type === 'conflict'
+                ? 'conflict'
+                : 'done'
+      // The pane knows no done: idle after working shows as Done until the human looks.
+      if (pane && reported) {
+        call(pane, 'report-agent', '--state', 'idle', '--message', `${spec} ${outcome}`)
+      }
+      if (outcome === 'aborted') return osc('idle', `${spec} aborted`, progress)
+      osc(outcome === 'done' ? 'done' : 'error', spec, progress)
     },
     release: () => {
       if (pane && reported) call(pane, 'release-agent')
