@@ -97,7 +97,7 @@ groundhog init
 groundhog 57
 ```
 
-Before it touches anything, groundhog checks the tools, logins, skills and the sandbox. A dirty working tree is fine. But git checks out a branch in only one worktree at a time. So if `spec/<n>` or a `ticket/<n>` branch of the spec is checked out anywhere but in the run's own worktree, your directory included, groundhog names the branch and the directory and aborts. Switch away and start again; groundhog never switches your branch. Then it asks everything at once: the target branch and the finish (merge, PR or nothing). It asks for confirmation once more if you choose to merge straight into `main`. After that, it needs no more input.
+Before it touches anything, groundhog checks the tools, logins, skills and the sandbox. With the sandbox on, its last check runs one trivial command in it; if that fails, the start aborts with the command's output. A dirty working tree is fine. But git checks out a branch in only one worktree at a time. So if `spec/<n>` or a `ticket/<n>` branch of the spec is checked out anywhere but in the run's own worktree, your directory included, groundhog names the branch and the directory and aborts. Switch away and start again; groundhog never switches your branch. Then it asks everything at once: the target branch and the finish (merge, PR or nothing). It asks for confirmation once more if you choose to merge straight into `main`. After that, it needs no more input.
 
 ### The run's worktree
 
@@ -132,7 +132,7 @@ Without an argument, groundhog offers every **ready spec**: an open issue with a
 | `setup`          | `[]`     | Shell commands, run once in a newly created worktree, in order. The first failing one halts the run.   |
 | `attempts`       | `3`      | Attempts per ticket, 1 to 10.                                                                          |
 | `targetBranches` | required | Branches a run may finish into. The first one is preselected.                                          |
-| `sandbox.hosts`  | `[]`     | Extra hosts the sandbox may reach, for example a private registry.                                     |
+| `sandbox.hosts`  | `[]`     | Extra hosts the sandbox may reach, for example a private registry. A malformed entry stops the start.  |
 | `sandbox.off`    | `false`  | Turns the sandbox off. You get a warning at the start, and Claude runs in auto mode instead of bypass. |
 
 groundhog reports every error in the file at once, unknown keys included, so a typo never falls back to a default without you noticing.

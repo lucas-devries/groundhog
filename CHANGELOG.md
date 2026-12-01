@@ -6,6 +6,8 @@ All notable changes to groundhog. The format follows [Keep a Changelog](https://
 
 ### Changed
 
+- **The start checks that the sandbox really starts.** With the sandbox on, it runs one trivial command in the sandbox after the other start checks. If that fails, the start aborts with the command's output, before any ticket is touched. With `sandbox.off` nothing changes.
+- **`sandbox.hosts` is checked at the start.** An entry the sandbox runtime would refuse, such as `https://example.com` or `*`, is reported with every other error of `groundhog.json`.
 - **`git` network calls bridge an outage.** A failing `git fetch`, `git push` or `git ls-remote` no longer ends the run at the first error. It is retried with the same pauses as a `gh` call, for at most 30 minutes in total, with the same warning from the second retry on. Local `git` calls are not retried.
 - **Time limit for `git`.** Every `git` call ends after 10 minutes at the latest and then counts as failed, so a dead connection cannot block a run forever.
 - **`gh` calls bridge a long outage and rate limits.** A call that fails on a network error, a 5xx or a rate limit is retried with a pause that doubles from 5 seconds up to 5 minutes, for at most 30 minutes in total. From the second retry on, a warning on the board and in the log names the call and the pause. Creating a comment or a PR is retried only if the request never reached GitHub, so neither is created twice. On a full board, the oldest warnings now give way to the newest.

@@ -1,13 +1,14 @@
 import { spawnSync } from 'node:child_process'
 import { accessSync, constants } from 'node:fs'
 import { installedSkills } from './claude.ts'
+import { MINUTE } from './clock.ts'
 import { type Config, readConfig } from './config.ts'
 import { type Choice, FINISH, integrationBranch } from './engine.ts'
 import { commonDir, git, gitNetwork } from './git.ts'
 import { GitHubTracker } from './github.ts'
 import { takeLock } from './lock.ts'
 import { runsFolder } from './log.ts'
-import { type SrtSandbox, sandboxMissing, srtSandbox } from './sandbox.ts'
+import { type Sandbox, type SrtSandbox, sandboxMissing, srtSandbox } from './sandbox.ts'
 import { frontierState, isReady, type Ticket } from './tracker.ts'
 import { checkedOutElsewhere, worktreePaths } from './worktree.ts'
 
@@ -48,6 +49,8 @@ export interface StartOptions {
   isTerminal: boolean
   /** What the sandbox is missing to start; empty means it can start. */
   sandboxMissing?: () => string[]
+  /** Builds the `srt` sandbox of the batch. */
+  srtSandbox?: typeof srtSandbox
   /** Update question at the beginning of the menu; without it there is no question. */
   update?: {
     /** The newer tag, otherwise `undefined`, also if the comparison fails. */
@@ -82,6 +85,9 @@ export interface Ready {
 
 export type Start = Ready | { ok: false; exitCode: number; message: string }
 
+/** How long the trivial command at the start may take in the sandbox. */
+const SANDBOX_TIME_LIMIT = 1 * MINUTE
+
 const NOTHING_CHANGED = 'Aborted. Nothing was changed.'
 const NO_TERMINAL = 'groundhog needs a spec number or a terminal. See groundhog --help.'
 const NO_READY_SPEC = 'No spec is ready: no open issue has sub-issues released for the agent.'
@@ -105,6 +111,7 @@ export async function start({
   dialog,
   isTerminal,
   sandboxMissing: missing = sandboxMissing,
+  srtSandbox: buildSandbox = srtSandbox,
   update,
 }: StartOptions): Promise<Start> {
   let release = () => {}
@@ -172,12 +179,8 @@ export async function start({
     let sandbox: SrtSandbox | undefined
     if (!config.sandbox.off) {
       const what = missing()
-      if (what.length > 0) {
-        throw new Abort(
-          `The sandbox is on but does not start:\n${what.map((w) => `- ${w}`).join('\n')}`,
-        )
-      }
-      sandbox = srtSandbox(config.sandbox.hosts, commonDir(directory))
+      if (what.length > 0) throw sandboxAbort(what.map((w) => `- ${w}`).join('\n'))
+      sandbox = buildSandbox(config.sandbox.hosts, commonDir(directory))
     }
 
     const missingSkills = skills(directory, versions)
@@ -230,6 +233,10 @@ export async function start({
       throw new Abort(`The log folder cannot be created: ${(error as Error).message}`)
     }
 
+    // The last start check: only a command shows whether the sandbox really starts here. It runs
+    // in the repo root, as the run's worktree does not exist yet.
+    if (sandbox) await trySandbox(sandbox, directory)
+
     const tag = update?.newerVersion()
     if (tag) {
       const yes = await dialog.confirm({
@@ -268,6 +275,19 @@ export async function start({
     const exitCode = error instanceof Abort ? error.exitCode : 1
     return { ok: false, exitCode, message: (error as Error).message }
   }
+}
+
+const sandboxAbort = (why: string) => new Abort(`The sandbox is on but does not start:\n${why}`)
+
+/** Runs one trivial command in the sandbox; if it fails, the start aborts with its output. */
+async function trySandbox(sandbox: Sandbox, directory: string): Promise<void> {
+  const signal = AbortSignal.timeout(SANDBOX_TIME_LIMIT)
+  const { exitCode, output } = await sandbox.execute('true', { directory, signal })
+  if (exitCode === 0) return
+  const why = signal.aborted
+    ? [output.trim(), '`true` did not end within 1 minute']
+    : [output.trim() || `\`true\` ended with exit code ${exitCode}`]
+  throw sandboxAbort(why.filter(Boolean).join('\n'))
 }
 
 /** Runs a tool and returns stdout; if it is missing in the `PATH`, the start aborts. */

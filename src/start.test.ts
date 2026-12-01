@@ -11,8 +11,9 @@ import {
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, test, vi } from 'vitest'
+import { expect, onTestFinished, test, vi } from 'vitest'
 import { git } from './git.ts'
+import type { Execution } from './sandbox.ts'
 import { type MenuDialog, type Start, type StartOptions, start } from './start.ts'
 import { type ClaudeAnswer, fakeClaude } from './testing/fake-claude.ts'
 import { fakeGh, type GhAnswer, recording } from './testing/fake-gh.ts'
@@ -89,6 +90,13 @@ function ready({
 
 const lock = (clone: string) => join(clone, '.git', 'groundhog.lock')
 
+/** A sandbox adapter in place of `srt`, whose every command ends like `execution`. */
+function fakeSrt(execution: Execution = { exitCode: 0, output: '' }) {
+  const execute = vi.fn(async (_command: string, _options: { directory: string }) => execution)
+  const srt = vi.fn(() => ({ execute, wrap: (command: string[]) => command }))
+  return { srt, execute }
+}
+
 /** Starts with the `PATH` from `ready`; the test itself calls the real `git` again afterwards. */
 async function run(
   { clone, path }: { clone: string; path: string },
@@ -103,6 +111,7 @@ async function run(
     dialog,
     isTerminal: true,
     sandboxMissing: () => [],
+    srtSandbox: fakeSrt().srt,
     ...options,
   }).finally(() => vi.unstubAllEnvs())
   return { result, shown }
@@ -267,8 +276,12 @@ test('Ctrl+C in the menu aborts with exit code 130 and releases the lock', async
 test('with the sandbox switched off the menu warns, and the run gets no sandbox', async () => {
   const { clone, path } = ready({ config: { ...CONFIG, sandbox: { off: true } } })
   const sandboxMissing = vi.fn(() => ['never asked'])
+  const { srt } = fakeSrt({ exitCode: 1, output: 'never run' })
 
-  const { result, shown } = await run({ clone, path }, ['develop', 'pr'], { sandboxMissing })
+  const { result, shown } = await run({ clone, path }, ['develop', 'pr'], {
+    sandboxMissing,
+    srtSandbox: srt,
+  })
 
   expect(shown[0]).toMatchObject({ text: expect.stringContaining('Sandbox: off') })
   expect(shown[1]).toEqual({
@@ -276,7 +289,51 @@ test('with the sandbox switched off the menu warns, and the run gets no sandbox'
     text: 'The sandbox is off: sessions run in auto mode without boundaries on this machine, with your gh token.',
   })
   expect(sandboxMissing).not.toHaveBeenCalled()
+  expect(srt).not.toHaveBeenCalled()
   expect(result).toMatchObject({ ok: true, sandbox: undefined })
+})
+
+test('with the sandbox on, the start runs one trivial command in it, in the repo root', async () => {
+  const { clone, path } = ready()
+  const { srt, execute } = fakeSrt()
+
+  const { result } = await run({ clone, path }, ['develop', 'pr'], { srtSandbox: srt })
+
+  expect(result.ok).toBe(true)
+  expect(execute.mock.calls).toEqual([
+    ['true', expect.objectContaining({ directory: realpathSync(clone) })],
+  ])
+})
+
+test('the sandbox command comes after the other start checks: an earlier abort runs none', async () => {
+  const { clone, path } = ready()
+  writeFileSync(join(clone, '.git/groundhog'), 'not a folder')
+  const { srt, execute } = fakeSrt()
+
+  // The log folder is the last check before it.
+  const { result } = await run({ clone, path }, [], { srtSandbox: srt })
+
+  expect(!result.ok && result.message).toMatch(/^The log folder cannot be created/)
+  expect(execute).not.toHaveBeenCalled()
+})
+
+test('a sandbox command that reaches its time limit aborts the start and says so', async () => {
+  const { clone, path } = ready()
+  const timeout = AbortSignal.timeout.bind(AbortSignal)
+  const spy = vi
+    .spyOn(AbortSignal, 'timeout')
+    .mockImplementation((ms) => (ms === 60_000 ? AbortSignal.abort() : timeout(ms)))
+  onTestFinished(() => spy.mockRestore())
+  const { srt } = fakeSrt({ exitCode: 1, output: 'half a line' })
+
+  const { result } = await run({ clone, path }, [], { srtSandbox: srt })
+
+  expect(result).toMatchObject({
+    ok: false,
+    exitCode: 1,
+    message:
+      'The sandbox is on but does not start:\nhalf a line\n`true` did not end within 1 minute',
+  })
 })
 
 const UPDATE_QUESTION = {
@@ -486,7 +543,7 @@ interface Case {
   prepare?: (clone: string) => void
   /** Starts in an empty temp directory instead of the clone. */
   outside?: boolean
-  options?: { isTerminal?: boolean; sandboxMissing?: () => string[] }
+  options?: Partial<StartOptions>
   message: string[]
 }
 
@@ -581,6 +638,23 @@ const CASES: Case[] = [
     reason: 'the sandbox is on but cannot start',
     options: { sandboxMissing: () => ['bwrap not installed', 'Started as root'] },
     message: ['sandbox is on but does not start', '- bwrap not installed\n- Started as root'],
+  },
+  {
+    reason: 'a command fails in the sandbox',
+    options: {
+      srtSandbox: fakeSrt({
+        exitCode: 1,
+        output: 'bwrap: No permissions to create a new namespace\n',
+      }).srt,
+    },
+    message: [
+      'The sandbox is on but does not start:\nbwrap: No permissions to create a new namespace',
+    ],
+  },
+  {
+    reason: 'a command fails in the sandbox without any output',
+    options: { srtSandbox: fakeSrt({ exitCode: 137, output: '' }).srt },
+    message: ['The sandbox is on but does not start:\n`true` ended with exit code 137'],
   },
   {
     reason: 'stdin is not a terminal',
