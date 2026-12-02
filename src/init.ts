@@ -1,7 +1,13 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { type Config, DEFAULT_ATTEMPTS, FILE, readConfig } from './config.ts'
+import {
+  type Config,
+  DEFAULT_ATTEMPTS,
+  DEFAULT_SESSION_TIME_LIMIT,
+  FILE,
+  readConfig,
+} from './config.ts'
 import { git, gitNetwork, gitWithHooks } from './git.ts'
 import { FIXED_HOSTS } from './sandbox.ts'
 import type { CtrlC } from './start.ts'
@@ -73,6 +79,7 @@ export async function init({
     checks: nodeChecks(directory),
     setup: suggestedSetup,
     attempts: DEFAULT_ATTEMPTS,
+    sessionTimeLimit: DEFAULT_SESSION_TIME_LIMIT,
     targetBranches: [],
     sandbox: { hosts: [], off: false },
   }
@@ -135,14 +142,23 @@ export async function init({
   const attempts = await dialog.text({
     message: 'Attempts per ticket (1 to 10)',
     initialValue: String(defaults.attempts),
-    validate: (v) => (validAttempts(v) ? undefined : 'A whole number from 1 to 10.'),
+    validate: (v) => (wholeNumberUpTo(v, 10) ? undefined : 'A whole number from 1 to 10.'),
   })
   if (typeof attempts === 'symbol') return CTRL_C
+
+  const sessionTimeLimit = await dialog.text({
+    message: 'Session time limit in minutes (1 to 240)',
+    initialValue: String(defaults.sessionTimeLimit),
+    validate: (v) =>
+      wholeNumberUpTo(v, 240) ? undefined : 'A whole number of minutes from 1 to 240.',
+  })
+  if (typeof sessionTimeLimit === 'symbol') return CTRL_C
 
   const config: Config = {
     checks: lines(checks),
     setup: lines(setup),
     attempts: Number(attempts),
+    sessionTimeLimit: Number(sessionTimeLimit),
     targetBranches: order.filter((b) => targetBranches.includes(b)),
     sandbox: {
       hosts: hosts
@@ -196,7 +212,8 @@ const lines = (text = '') =>
     .map((l) => l.trim())
     .filter(Boolean)
 
-const validAttempts = (v = '') => /^\s*\d+\s*$/.test(v) && Number(v) >= 1 && Number(v) <= 10
+const wholeNumberUpTo = (v = '', max: number) =>
+  /^\s*\d+\s*$/.test(v) && Number(v) >= 1 && Number(v) <= max
 
 /** Suggestion for a Node project: install matching the lockfile, then typecheck, lint, test. */
 function nodeChecks(directory: string): string[] {

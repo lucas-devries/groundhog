@@ -16,6 +16,8 @@ export interface RunContext
   > {
   /** Maximum number of attempts per ticket. */
   maxAttempts: number
+  /** Minutes after which a session is ended. */
+  sessionTimeLimit: number
   abort: AbortSignal
   report: (e: RunEvent | TicketEvent) => void
   /** Replaces the token with `***`. */
@@ -35,7 +37,6 @@ export type TicketOutcome =
   /** Without credit, ticket, branch and work stay in place; an abort removes them. */
   | { result: 'halted'; reason: 'credit' | 'aborted' }
 
-const SESSION_TIME_LIMIT = 60 * MINUTE
 /** For one pass of all checks together. */
 const CHECKS_TIME_LIMIT = 15 * MINUTE
 /** For the question when the usage limit resets. */
@@ -123,7 +124,7 @@ async function session(
     throwIfAborted(run)
     const number = sessions.length + 1
     if (continueSession) run.report({ type: 'continuation', ticket: nr, session: number })
-    const timeout = run.clock.timeout(SESSION_TIME_LIMIT)
+    const timeout = run.clock.timeout(run.sessionTimeLimit * MINUTE)
     const result = await run.agent.runSession({
       ticket,
       directory: run.worktree,
@@ -204,11 +205,17 @@ function verifySession(
   for (const [name, ok] of verifications) record(name, ok)
   const red = verifications.find(([, ok]) => !ok)
   if (!red) return undefined
+  if (timedOut) {
+    // A timed-out session is always the first red one; summary and comment name the limit.
+    const ended = `ended after ${run.sessionTimeLimit} minutes`
+    return {
+      verification: `${red[0]}: ${ended}`,
+      feedback: `The last attempt was red: the session was ${ended}.`,
+    }
+  }
   return {
     verification: red[0],
-    feedback: timedOut
-      ? `The last attempt was red: the session was ended after ${SESSION_TIME_LIMIT / MINUTE} minutes.`
-      : `The last attempt was red: verification "${red[0]}" not passed.`,
+    feedback: `The last attempt was red: verification "${red[0]}" not passed.`,
   }
 }
 

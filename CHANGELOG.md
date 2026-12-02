@@ -4,6 +4,10 @@ All notable changes to groundhog. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+### Added
+
+- **Configurable session time limit.** The new key `sessionTimeLimit` in `groundhog.json` sets the minutes after which a session is ended, 1 to 240, default 60. Running into it still counts as a red attempt; the feedback for the next attempt, the summary and the ticket comment name the configured minutes. An invalid value is reported with every other error of the file. `groundhog init` asks for it after the attempts, and the note "This run" at the start shows it. Checks, `setup`, `git` and the other time limits stay fixed.
+
 ## [0.3.1] - 2026-12-01
 
 ### Changed

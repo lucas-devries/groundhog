@@ -55,6 +55,7 @@ const WITHOUT_SKILLS: ClaudeAnswer = { recording: 'claude-init-without-skills.js
 const CONFIG = {
   checks: ['npm ci', 'npm test'],
   attempts: 4,
+  sessionTimeLimit: 90,
   targetBranches: ['main', 'develop'],
   sandbox: { hosts: [], off: false },
 }
@@ -134,6 +135,7 @@ test('the menu shows the run, asks for target branch and finish and says that no
         'Checks: npm ci · npm test',
         'Sandbox: on (srt)',
         'Attempts per ticket: 4',
+        'Session time limit: 90 minutes',
       ].join('\n'),
     },
     {

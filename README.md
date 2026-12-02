@@ -87,7 +87,7 @@ What changed in each version is in [CHANGELOG.md](CHANGELOG.md) and in the [GitH
 groundhog init
 ```
 
-`init` asks five things, in this order: your checks, the setup commands for a fresh worktree (one per line, may be empty), the target branches, extra hosts for the sandbox, and the number of attempts. In a Node project it suggests the checks. As setup it suggests the existing `setup`; if the config has none, `npm ci` in a repo with a `package-lock.json`, otherwise nothing. The only file it writes is `groundhog.json`. Then it asks whether to commit it now (default: Yes). On Yes, it makes a local commit on the current branch that contains only `groundhog.json`, and pushes nothing. On No, commit the file yourself before you start a run. If the file does not differ from the committed one, there is no question. If git refuses the commit, `init` shows its error and exits with `1`; Ctrl+C at this question exits with `130`. In both cases the file stays written.
+`init` asks six things, in this order: your checks, the setup commands for a fresh worktree (one per line, may be empty), the target branches, extra hosts for the sandbox, the number of attempts, and the session time limit in minutes (prefilled with the value from the file, otherwise 60). In a Node project it suggests the checks. As setup it suggests the existing `setup`; if the config has none, `npm ci` in a repo with a `package-lock.json`, otherwise nothing. The only file it writes is `groundhog.json`. Then it asks whether to commit it now (default: Yes). On Yes, it makes a local commit on the current branch that contains only `groundhog.json`, and pushes nothing. On No, commit the file yourself before you start a run. If the file does not differ from the committed one, there is no question. If git refuses the commit, `init` shows its error and exits with `1`; Ctrl+C at this question exits with `130`. In both cases the file stays written.
 
 **2. Prepare a spec.** The spec is a GitHub issue. Its tickets are native **sub-issues**, and their order comes from native **issue dependencies** ("blocked by"). Label the tickets the agent may take `ready-for-agent`. `/to-spec` and `/to-tickets` from the Matt Pocock skills produce exactly this.
 
@@ -121,19 +121,21 @@ Without an argument, groundhog offers every **ready spec**: an open issue with a
   "checks": ["npm run typecheck", "npm test"],
   "setup": ["npm ci"],
   "attempts": 3,
+  "sessionTimeLimit": 60,
   "targetBranches": ["main"],
   "sandbox": { "hosts": [], "off": false }
 }
 ```
 
-| Key              | Default  | Meaning                                                                                                |
-| ---------------- | -------- | ------------------------------------------------------------------------------------------------------ |
-| `checks`         | required | Shell commands, run in order in the root of the run's worktree. The first red one ends the pass.       |
-| `setup`          | `[]`     | Shell commands, run once in a newly created worktree, in order. The first failing one halts the run.   |
-| `attempts`       | `3`      | Attempts per ticket, 1 to 10.                                                                          |
-| `targetBranches` | required | Branches a run may finish into. The first one is preselected.                                          |
-| `sandbox.hosts`  | `[]`     | Extra hosts the sandbox may reach, for example a private registry. A malformed entry stops the start.  |
-| `sandbox.off`    | `false`  | Turns the sandbox off. You get a warning at the start, and Claude runs in auto mode instead of bypass. |
+| Key                | Default  | Meaning                                                                                                |
+| ------------------ | -------- | ------------------------------------------------------------------------------------------------------ |
+| `checks`           | required | Shell commands, run in order in the root of the run's worktree. The first red one ends the pass.       |
+| `setup`            | `[]`     | Shell commands, run once in a newly created worktree, in order. The first failing one halts the run.   |
+| `attempts`         | `3`      | Attempts per ticket, 1 to 10.                                                                          |
+| `sessionTimeLimit` | `60`     | Minutes after which a session is ended, 1 to 240. Running into it counts as a red attempt.             |
+| `targetBranches`   | required | Branches a run may finish into. The first one is preselected.                                          |
+| `sandbox.hosts`    | `[]`     | Extra hosts the sandbox may reach, for example a private registry. A malformed entry stops the start.  |
+| `sandbox.off`      | `false`  | Turns the sandbox off. You get a warning at the start, and Claude runs in auto mode instead of bypass. |
 
 groundhog reports every error in the file at once, unknown keys included, so a typo never falls back to a default without you noticing.
 
@@ -169,7 +171,7 @@ Each run keeps a **log** under `.git/groundhog/runs/`, outside your working tree
 - **A run that hits an unexpected error halts**, for example when a `git` or `gh` call fails. It releases the ticket it had taken, skips the finish, and puts the error into the log and the summary. Worktree and integration branch stay. Run the same command again to continue.
 - **After a crash, just run the same command again.** The integration branch is pushed after every green ticket, so no finished ticket is lost. Whatever a crash left in the worktree is discarded.
 - **Usage limit:** hitting it doesn't use up an attempt. groundhog waits for the reset and then continues the interrupted session where it stopped, in the same attempt. If the session can't be continued, it starts fresh instead.
-- **Time limits:** a session gets 60 minutes and the checks get 15. Running into a limit counts as a red attempt. All `setup` commands together get 15 minutes; running into that limit halts the run like a failing command.
+- **Time limits:** a session gets the minutes of `sessionTimeLimit` (60 unless configured) and the checks get 15. Running into a limit counts as a red attempt. All `setup` commands together get 15 minutes; running into that limit halts the run like a failing command.
 
 ## Commands
 

@@ -29,6 +29,7 @@ test('only the required fields give the defaults of the rest', () => {
       checks: ['npm test'],
       setup: [],
       attempts: 3,
+      sessionTimeLimit: 60,
       targetBranches: ['main'],
       sandbox: { hosts: [], off: false },
     },
@@ -40,6 +41,7 @@ test('all fields set are taken over', () => {
     checks: ['npm ci', 'npm test'],
     setup: ['npm ci'],
     attempts: 10,
+    sessionTimeLimit: 240,
     targetBranches: ['develop', 'main'],
     sandbox: { hosts: ['*.example.com'], off: true },
   }
@@ -98,6 +100,19 @@ test('attempts outside 1 to 10 or not a whole number', () => {
   for (const attempts of [0, 11, 2.5]) {
     expect(errorsOf({ checks: ['x'], targetBranches: ['main'], attempts })).toEqual([
       'attempts: whole number from 1 to 10 expected',
+    ])
+  }
+})
+
+test('sessionTimeLimit outside 1 to 240 or not a whole number, reported with the other errors', () => {
+  expect(errorsOf({ checks: ['x'], targetBranches: ['main'], sessionTimeLimit: 1 })).toEqual([])
+  for (const sessionTimeLimit of [0, 241, 2.5, '60']) {
+    expect(
+      errorsOf({ checks: [], targetBranches: ['main'], attempts: 0, sessionTimeLimit }),
+    ).toEqual([
+      'checks: at least one entry required',
+      'attempts: whole number from 1 to 10 expected',
+      'sessionTimeLimit: whole number of minutes from 1 to 240 expected',
     ])
   }
 })

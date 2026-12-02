@@ -52,6 +52,7 @@ test('on No, init writes groundhog.json with all fields, commits nothing and nam
     ['main', 'develop'],
     'a.com, b.com',
     '5',
+    '45',
     false,
   ])
 
@@ -68,6 +69,7 @@ test('on No, init writes groundhog.json with all fields, commits nothing and nam
     "make deps"
   ],
   "attempts": 5,
+  "sessionTimeLimit": 45,
   "targetBranches": [
     "main",
     "develop"
@@ -91,7 +93,7 @@ test('on No, init writes groundhog.json with all fields, commits nothing and nam
 test('on Yes, init commits a new groundhog.json on the current branch and says so', async () => {
   const clone = githubClone()
   git(clone, 'switch', '-q', '-c', 'setup')
-  const { dialog } = fakeDialog(['true', '', ['main'], '', '3', true])
+  const { dialog } = fakeDialog(['true', '', ['main'], '', '3', '60', true])
 
   const result = await start(clone, dialog)
 
@@ -113,7 +115,7 @@ test('on Yes, a changed groundhog.json is committed alone; other changes stay an
   writeFileSync(join(clone, 'staged.txt'), 'new')
   git(clone, 'add', 'staged.txt')
   const heads = git(clone, 'ls-remote', '--heads', 'origin')
-  const { dialog } = fakeDialog([true, 'true', '', ['main'], '', '3', true])
+  const { dialog } = fakeDialog([true, 'true', '', ['main'], '', '3', '60', true])
 
   const result = await start(clone, dialog)
 
@@ -126,11 +128,11 @@ test('on Yes, a changed groundhog.json is committed alone; other changes stay an
 
 test('a second init that keeps every value of a committed config asks no commit question', async () => {
   const clone = githubClone()
-  await start(clone, fakeDialog(['true', '', ['main'], '', '3', true]).dialog)
+  await start(clone, fakeDialog(['true', '', ['main'], '', '3', '60', true]).dialog)
   // Hides untracked and ignored files from a plain `git status`; init must not rely on that.
   git(clone, 'config', 'status.showUntrackedFiles', 'no')
   const head = git(clone, 'rev-parse', 'HEAD')
-  const { dialog, shown } = fakeDialog(['true', '', ['main'], '', '3'])
+  const { dialog, shown } = fakeDialog(['true', '', ['main'], '', '3', '60'])
 
   const result = await start(clone, dialog)
 
@@ -142,8 +144,8 @@ test('a second init that keeps every value of a committed config asks no commit 
 
 test('a second init with a changed value asks the commit question again', async () => {
   const clone = githubClone()
-  await start(clone, fakeDialog(['true', '', ['main'], '', '3', true]).dialog)
-  const { dialog, shown } = fakeDialog(['true', '', ['main'], '', '4', true])
+  await start(clone, fakeDialog(['true', '', ['main'], '', '3', '60', true]).dialog)
+  const { dialog, shown } = fakeDialog(['true', '', ['main'], '', '4', '60', true])
 
   const result = await start(clone, dialog)
 
@@ -156,16 +158,16 @@ test('a second init with a changed value asks the commit question again', async 
 test('an untracked config is offered for commit even if git status hides untracked files', async () => {
   const clone = githubClone()
   git(clone, 'config', 'status.showUntrackedFiles', 'no')
-  const { dialog } = fakeDialog(['true', '', ['main'], '', '3', true])
+  const { dialog } = fakeDialog(['true', '', ['main'], '', '3', '60', true])
 
   await start(clone, dialog)
 
   expect(git(clone, 'show', '--name-status', '--format=')).toBe('A\tgroundhog.json')
 })
 
-test('init asks six questions: checks, setup, target branches with the default branch first, hosts below the fixed list, attempts, commit', async () => {
+test('init asks seven questions: checks, setup, target branches with the default branch first, hosts below the fixed list, attempts, session time limit, commit', async () => {
   const clone = githubClone()
-  const { dialog, shown } = fakeDialog(['true', '', ['main'], '', '3', false])
+  const { dialog, shown } = fakeDialog(['true', '', ['main'], '', '3', '60', false])
 
   await start(clone, dialog)
 
@@ -184,6 +186,11 @@ test('init asks six questions: checks, setup, target branches with the default b
     { kind: 'info', text: expect.stringContaining(FIXED_HOSTS.join(', ')) },
     expect.objectContaining({ kind: 'text', initialValue: '' }),
     expect.objectContaining({ kind: 'text', initialValue: '3' }),
+    expect.objectContaining({
+      kind: 'text',
+      message: 'Session time limit in minutes (1 to 240)',
+      initialValue: '60',
+    }),
     {
       kind: 'confirm',
       message: 'Commit groundhog.json now?',
@@ -192,11 +199,15 @@ test('init asks six questions: checks, setup, target branches with the default b
       inactive: 'No',
     },
   ])
-  expect(JSON.parse(file(clone))).toMatchObject({ attempts: 3, sandbox: { hosts: [] } })
+  expect(JSON.parse(file(clone))).toMatchObject({
+    attempts: 3,
+    sessionTimeLimit: 60,
+    sandbox: { hosts: [] },
+  })
 })
 
-test('checks need at least one command, attempts a whole number from 1 to 10', async () => {
-  const { dialog, shown } = fakeDialog(['true', '', ['main'], '', '3', false])
+test('checks need at least one command, attempts a whole number from 1 to 10, the session time limit one from 1 to 240', async () => {
+  const { dialog, shown } = fakeDialog(['true', '', ['main'], '', '3', '60', false])
   await start(githubClone(), dialog)
   type Validates = { validate: (value: string) => string | undefined }
   const checks = shown[0] as Validates
@@ -207,11 +218,17 @@ test('checks need at least one command, attempts a whole number from 1 to 10', a
   for (const wrong of ['', '0', '11', '2.5', 'three'])
     expect(attempts.validate(wrong)).toBeDefined()
   for (const good of ['1', '10', ' 4 ']) expect(attempts.validate(good)).toBeUndefined()
+  const sessionTimeLimit = shown[6] as Validates
+  for (const wrong of ['', '0', '241', '2.5', '1e2', 'sixty'])
+    expect(sessionTimeLimit.validate(wrong)).toBe('A whole number of minutes from 1 to 240.')
+  for (const good of ['1', '240', ' 90 ']) {
+    expect(sessionTimeLimit.validate(good)).toBeUndefined()
+  }
 })
 
 test('the order of the target branches follows the list, not the selection', async () => {
   const clone = githubClone()
-  const { dialog } = fakeDialog(['true', '', ['develop', 'main'], '', '3', false])
+  const { dialog } = fakeDialog(['true', '', ['develop', 'main'], '', '3', '60', false])
 
   await start(clone, dialog)
 
@@ -231,7 +248,7 @@ test.each([
     const scripts = { build: 'tsc', test: 'vitest', typecheck: 'tsc --noEmit', lint: 'biome check' }
     writeFileSync(join(clone, 'package.json'), JSON.stringify({ scripts }))
     if (lockfile) writeFileSync(join(clone, lockfile), '')
-    const { dialog, shown } = fakeDialog(['true', '', ['main'], '', '3', false])
+    const { dialog, shown } = fakeDialog(['true', '', ['main'], '', '3', '60', false])
 
     await start(clone, dialog)
 
@@ -254,7 +271,7 @@ test.each<[string, string | undefined, string]>([
       `{ ${setup} "checks": ["true"], "targetBranches": ["main"] }`,
     )
   }
-  const { dialog, shown } = fakeDialog(['true', '', ['main'], '', '3', false])
+  const { dialog, shown } = fakeDialog(['true', '', ['main'], '', '3', '60', false])
 
   await start(clone, dialog)
 
@@ -265,10 +282,10 @@ test.each<[string, string | undefined, string]>([
   expect(JSON.parse(file(clone)).setup).toEqual([])
 })
 
-test('Ctrl+C at any of the five earlier questions writes nothing', async () => {
-  for (let question = 0; question < 5; question++) {
+test('Ctrl+C at any of the six earlier questions writes nothing', async () => {
+  for (let question = 0; question < 6; question++) {
     const clone = githubClone()
-    const answers: Answer[] = ['true', '', ['main'], '', '3']
+    const answers: Answer[] = ['true', '', ['main'], '', '3', '60']
     answers[question] = CANCEL
     const { dialog } = fakeDialog(answers)
 
@@ -281,7 +298,7 @@ test('Ctrl+C at any of the five earlier questions writes nothing', async () => {
 
 test('Ctrl+C at the commit question leaves the file written and uncommitted', async () => {
   const clone = githubClone()
-  const { dialog } = fakeDialog(['true', '', ['main'], '', '3', CANCEL])
+  const { dialog } = fakeDialog(['true', '', ['main'], '', '3', '60', CANCEL])
 
   const result = await start(clone, dialog)
 
@@ -298,7 +315,7 @@ test('on Yes with a failing pre-commit hook, init shows the error of git and kee
   const clone = githubClone()
   const hook = join(clone, '.git', 'hooks', 'pre-commit')
   writeFileSync(hook, '#!/bin/sh\necho "hook says no"\nexit 1\n', { mode: 0o755 })
-  const { dialog } = fakeDialog(['true', '', ['main'], '', '3', true])
+  const { dialog } = fakeDialog(['true', '', ['main'], '', '3', '60', true])
 
   const result = await start(clone, dialog)
 
@@ -318,6 +335,7 @@ test('second call: existing values as defaults, sandbox.off is kept', async () =
       checks: ['make test', 'make lint'],
       setup: ['make deps', 'make tools'],
       attempts: 7,
+      sessionTimeLimit: 120,
       targetBranches: ['develop', 'main'],
       sandbox: { hosts: ['x.com', 'y.com'], off: true },
     }),
@@ -330,6 +348,7 @@ test('second call: existing values as defaults, sandbox.off is kept', async () =
     ['main', 'develop'],
     'x.com',
     '7',
+    '120',
     false,
   ])
 
@@ -349,12 +368,14 @@ test('second call: existing values as defaults, sandbox.off is kept', async () =
     expect.objectContaining({ kind: 'info' }),
     expect.objectContaining({ initialValue: 'x.com, y.com' }),
     expect.objectContaining({ initialValue: '7' }),
+    expect.objectContaining({ initialValue: '120' }),
     expect.objectContaining({ kind: 'confirm' }),
   ])
   expect(JSON.parse(file(clone))).toEqual({
     checks: ['make test'],
     setup: ['make deps'],
     attempts: 7,
+    sessionTimeLimit: 120,
     targetBranches: ['develop', 'main'],
     sandbox: { hosts: ['x.com'], off: true },
   })
@@ -379,7 +400,7 @@ test('second call with an invalid file: show errors; on No the file stays unchan
 test('second call with an invalid file: on Yes create anew with fresh defaults', async () => {
   const clone = githubClone()
   writeFileSync(join(clone, 'groundhog.json'), 'broken')
-  const { dialog, shown } = fakeDialog([true, 'true', '', ['main'], '', '3', false])
+  const { dialog, shown } = fakeDialog([true, 'true', '', ['main'], '', '3', '60', false])
 
   const result = await start(clone, dialog)
 

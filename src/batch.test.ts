@@ -105,6 +105,7 @@ function handOver(specs: number[]) {
       checks: ['true'],
       setup: [],
       attempts: 3,
+      sessionTimeLimit: 90,
       targetBranches: ['main'],
       sandbox: { hosts: [], off: true },
     },
@@ -177,6 +178,15 @@ test.each([
 
   expect(exitCode).toBe(code)
   expect(release).toHaveBeenCalledOnce()
+})
+
+test('every run gets the attempts and the session time limit of the project config', async () => {
+  const { driven } = await runs([57, 58], [() => green, () => green])
+
+  expect(driven).toMatchObject([
+    { spec: 57, maxAttempts: 3, sessionTimeLimit: 90 },
+    { spec: 58, maxAttempts: 3, sessionTimeLimit: 90 },
+  ])
 })
 
 test('a run that throws ends with exit code 1, the message and no signal handler left', async () => {

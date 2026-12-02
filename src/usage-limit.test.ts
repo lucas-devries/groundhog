@@ -18,6 +18,7 @@ async function run(
     exhaustedUntil?: (signal: AbortSignal) => number | undefined
     clock?: ReturnType<typeof manualClock>
     attempts?: number
+    sessionTimeLimit?: number
     checks?: string[]
     sandbox?: Sandbox
     abort?: AbortSignal
@@ -36,6 +37,7 @@ async function run(
     worktree: worktreeOf(clone),
     checks: options.checks ?? ['true'],
     maxAttempts: options.attempts ?? 1,
+    sessionTimeLimit: options.sessionTimeLimit,
     tracker,
     agent: fakeAgent(script, options.exhaustedUntil),
     sandbox: options.sandbox ?? passthrough,
@@ -206,6 +208,58 @@ test('a session ends after 60 minutes and is a red attempt', async () => {
   expect(aborted).toEqual([true, false])
   expect(feedback).toContain('ended after 60 minutes')
   expect(tracker.ticket(2).open).toBe(false)
+})
+
+test('a session ends after the configured minutes, not before, and is a red attempt', async () => {
+  const clock = manualClock()
+  const aborted: boolean[] = []
+  let feedback: string | undefined
+
+  const { events, tracker } = await run(
+    [
+      (request) => {
+        commits(request)
+        clock.advance(90 * MINUTE)
+        aborted.push(request.signal.aborted)
+        return { success: true }
+      },
+      (request) => {
+        feedback = request.feedback
+        clock.advance(89 * MINUTE)
+        aborted.push(request.signal.aborted)
+        return { success: true }
+      },
+    ],
+    { clock, attempts: 2, sessionTimeLimit: 90 },
+  )
+
+  expect(aborted).toEqual([true, false])
+  expect(events.find((e) => e.type === 'attempt-finished')).toMatchObject({
+    attempt: 1,
+    verifications: expect.arrayContaining([{ name: 'Session successful', ok: false }]),
+  })
+  expect(feedback).toContain('ended after 90 minutes')
+  expect(tracker.ticket(2).open).toBe(false)
+})
+
+test('summary and ticket comment name the configured minutes of a timed-out session', async () => {
+  const clock = manualClock()
+
+  const { events, tracker } = await run(
+    [
+      () => {
+        clock.advance(30 * MINUTE)
+        return { success: true }
+      },
+    ],
+    { clock, sessionTimeLimit: 30 },
+  )
+
+  const summary = events.find((e) => e.type === 'run-finished')?.summary
+  expect(summary).toContain('red: Session successful: ended after 30 minutes')
+  expect(tracker.comments(2).at(-1)).toContain(
+    'Attempt 1 of 1 red: Session successful: ended after 30 minutes',
+  )
 })
 
 test('a pass of the checks ends after 15 minutes and is a red attempt', async () => {

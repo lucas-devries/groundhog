@@ -238,6 +238,7 @@ async function run({
       checks: config.checks,
       setup: config.setup,
       maxAttempts: config.attempts,
+      sessionTimeLimit: config.sessionTimeLimit,
       token,
       versions: { groundhog: VERSION, ...ready.versions },
       logDir: log.path,

@@ -457,6 +457,7 @@ async function menu(
         `Checks: ${config.checks.join(' · ')}`,
         `Sandbox: ${sandbox.off ? 'off' : 'on (srt)'}`,
         `Attempts per ticket: ${config.attempts}`,
+        `Session time limit: ${config.sessionTimeLimit} minutes`,
       ].join('\n'),
       'This run',
     )
