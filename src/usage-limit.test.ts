@@ -313,3 +313,26 @@ test('the attempt after red checks and the session after a timeout start fresh',
 
   expect(continued).toEqual([undefined, undefined, undefined])
 })
+
+test('a continuation that fell back to a fresh session is reported, uses up no attempt and does not halt the run', async () => {
+  const { events, tracker, result } = await run([
+    () => ({ success: false, usageLimit: MINUTE, sessionId: 'gone' }),
+    (request) => ({ ...commits(request), continued: false }),
+  ])
+
+  expect(result.halted).toBeUndefined()
+  expect(tracker.ticket(2).open).toBe(false)
+  expect(events.filter((e) => e.type === 'attempt-started')).toHaveLength(1)
+  expect(events.filter((e) => e.type === 'continuation-fell-back')).toMatchObject([
+    { ticket: 2, session: 2 },
+  ])
+})
+
+test('a continuation that continued reports no fallback', async () => {
+  const { events } = await run([
+    () => ({ success: false, usageLimit: MINUTE, sessionId: 'kept' }),
+    (request) => ({ ...commits(request), continued: true }),
+  ])
+
+  expect(events.filter((e) => e.type === 'continuation-fell-back')).toEqual([])
+})

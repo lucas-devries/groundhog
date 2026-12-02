@@ -138,6 +138,9 @@ async function session(
       },
     })
     sessions.push(result)
+    if (result.continued === false) {
+      run.report({ type: 'continuation-fell-back', ticket: nr, session: number })
+    }
     run.report({ type: 'session-finished', ticket: nr, session: number, attempt, ...result })
     throwIfAborted(run)
     if (result.usageLimit === undefined) {

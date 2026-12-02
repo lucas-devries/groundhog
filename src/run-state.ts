@@ -33,6 +33,8 @@ export type TicketEvent = { ticket: number } & (
   | { type: 'run-halted'; reason: 'credit' }
   /** The session about to start continues the interrupted one, after the usage limit. */
   | { type: 'continuation'; session: number }
+  /** The continuation could not resume the conversation; the session started fresh instead. */
+  | { type: 'continuation-fell-back'; session: number }
   /** A line of the session's raw output, filtered. */
   | { type: 'session-output'; session: number; line: string }
   /** `session` counts sessions per ticket in the run, not attempts. */

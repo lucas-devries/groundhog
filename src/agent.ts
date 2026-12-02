@@ -34,6 +34,11 @@ export interface SessionResult {
   costUsd?: number
   /** For `claude --resume <sessionId>` in summary and comment. */
   sessionId?: string
+  /**
+   * Only with `continueSession`: whether the session really continued the conversation; `false`
+   * if the resume failed and the session started fresh instead.
+   */
+  continued?: boolean
   /** The available skills, as the session reports them (`init` event of `claude`). */
   skills?: string[]
   /** Calls that were refused in the session. */

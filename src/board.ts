@@ -175,6 +175,7 @@ export function board(options: BoardOptions = {}, plan: Section[] = []) {
       case 'verification':
       case 'attempt-finished':
       case 'pause':
+      case 'continuation-fell-back':
       case 'session-finished':
       case 'push':
       case 'ticket-done':

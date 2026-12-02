@@ -72,6 +72,19 @@ test('run.jsonl marks a session that continues the interrupted one after the usa
   ])
 })
 
+test('run.jsonl records that a continuation fell back to a fresh session', async () => {
+  const { clone } = throwawayRepo()
+
+  const path = await run(clone, [
+    () => ({ success: false, usageLimit: START, sessionId: 'gone' }),
+    (request) => ({ ...commits(request), continued: false }),
+  ])
+
+  expect(lines(join(path, 'run.jsonl')).filter((e) => e.type === 'continuation-fell-back')).toEqual(
+    [{ type: 'continuation-fell-back', ticket: 2, session: 2, time: expect.any(Number) }],
+  )
+})
+
 test('run.jsonl records every event of the engine as one line, in the run folder', async () => {
   const { clone } = throwawayRepo()
 

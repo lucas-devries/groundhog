@@ -86,6 +86,72 @@ test('a continuation continues the interrupted conversation with the fixed promp
   expect(args[args.indexOf('--append-system-prompt') + 1]).toContain(FORK_POINT)
 })
 
+// Recording: output of claude 2.1.334 for `--resume` with an unknown session id; it fails before
+// the model takes a turn. The fields are undocumented; if this test fails after a CLI update, the
+// fallback no longer works.
+test('if the continuation fails, the session starts fresh with the implement prompt and reports that it did not continue', async () => {
+  const { agent, calls } = withFake([
+    { recording: 'claude-resume-not-found.jsonl', exitCode: 1 },
+    { recording: 'claude-session-green.jsonl' },
+  ])
+
+  const result = await agent.runSession(
+    request({ continueSession: 'unknown-id', feedback: 'red before' }),
+  )
+
+  expect(calls()).toHaveLength(2)
+  const args = calls()[1]?.args ?? []
+  expect(args.slice(0, 2)).toEqual([
+    '-p',
+    '/mattpocock-skills:implement https://github.com/lucas-devries/groundhog/issues/33\n\nred before',
+  ])
+  expect(args).not.toContain('--resume')
+  expect(args.join(' ')).toContain('--output-format stream-json --verbose')
+  expect(args[args.indexOf('--append-system-prompt') + 1]).toContain(FORK_POINT)
+  expect(calls()[1]?.env.IN_FAKE_SRT).toBeDefined()
+  expect(result).toMatchObject({ success: true, continued: false })
+  expect(result.sessionId).not.toBe('unknown-id')
+  expect(result.costUsd).toBeGreaterThan(0)
+  expect(result.tokens).toBeDefined()
+})
+
+test('the fresh session after a failed continuation still detects the usage limit', async () => {
+  const { agent } = withFake([
+    { recording: 'claude-resume-not-found.jsonl', exitCode: 1 },
+    { recording: 'claude-usage-limit.jsonl', exitCode: 1 },
+  ])
+
+  const result = await agent.runSession(request({ continueSession: 'unknown-id' }))
+
+  expect(result).toMatchObject({ success: false, continued: false, usageLimit: 1795546773_000 })
+})
+
+test('a continuation that succeeds reports that it continued, with usage limit, tokens and cost as before', async () => {
+  const { agent, calls } = withFake([
+    { recording: 'claude-session-green.jsonl' },
+    { recording: 'claude-usage-limit.jsonl', exitCode: 1 },
+  ])
+
+  const green = await agent.runSession(request({ continueSession: 'interrupted-id' }))
+  const limited = await agent.runSession(request({ continueSession: 'interrupted-id' }))
+
+  expect(calls()).toHaveLength(2)
+  expect(green).toMatchObject({ success: true, continued: true })
+  expect(green.costUsd).toBeGreaterThan(0)
+  expect(green.tokens).toBeDefined()
+  expect(limited).toMatchObject({ success: false, continued: true, usageLimit: 1795546773_000 })
+})
+
+test('a fresh session reports nothing about continuing, even if it fails at the start', async () => {
+  const { agent, calls } = withFake([{ recording: 'claude-resume-not-found.jsonl', exitCode: 1 }])
+
+  const result = await agent.runSession(request())
+
+  expect(calls()).toHaveLength(1)
+  expect(result.success).toBe(false)
+  expect(result).not.toHaveProperty('continued')
+})
+
 test('the session gets the engine gh token and no retry watchdog and no ANTHROPIC_LOG', async () => {
   vi.stubEnv('CLAUDE_CODE_RETRY_WATCHDOG', '1')
   vi.stubEnv('CLAUDE_CODE_RETRY_WATCHDOG_MAX_WAIT_MS', '60000')

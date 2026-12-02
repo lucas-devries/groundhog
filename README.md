@@ -168,7 +168,7 @@ Each run keeps a **log** under `.git/groundhog/runs/`, outside your working tree
 - **A network outage or a GitHub rate limit is waited out.** A failing `gh` call, `git fetch`, `git push` or `git ls-remote` is retried with a pause that doubles from 5 seconds up to 5 minutes, for at most 30 minutes in total; from the second retry on, a warning names the call and the pause. A `gh` call is retried only for a network error, a server error or a rate limit, and creating a comment or a PR only if the request never reached GitHub. Local `git` calls are not retried. Every `git` call ends after 10 minutes at the latest and then counts as failed.
 - **A run that hits an unexpected error halts**, for example when a `git` or `gh` call fails. It releases the ticket it had taken, skips the finish, and puts the error into the log and the summary. Worktree and integration branch stay. Run the same command again to continue.
 - **After a crash, just run the same command again.** The integration branch is pushed after every green ticket, so no finished ticket is lost. Whatever a crash left in the worktree is discarded.
-- **Usage limit:** hitting it doesn't use up an attempt. groundhog waits for the reset and then continues the interrupted session where it stopped, in the same attempt.
+- **Usage limit:** hitting it doesn't use up an attempt. groundhog waits for the reset and then continues the interrupted session where it stopped, in the same attempt. If the session can't be continued, it starts fresh instead.
 - **Time limits:** a session gets 60 minutes and the checks get 15. Running into a limit counts as a red attempt. All `setup` commands together get 15 minutes; running into that limit halts the run like a failing command.
 
 ## Commands
