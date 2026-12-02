@@ -116,16 +116,20 @@ async function session(
 ): Promise<SessionEnd | 'credit'> {
   const { run, ticket, forkPoint, sessions } = flow
   const nr = ticket.number
+  /** After the usage limit: the interrupted session, which the next one continues. */
+  let continueSession: string | undefined
   while (true) {
-    // Every restart after the usage limit is a session of its own with its own number.
+    // Every continuation after the usage limit is a session of its own with its own number.
     throwIfAborted(run)
     const number = sessions.length + 1
+    if (continueSession) run.report({ type: 'continuation', ticket: nr, session: number })
     const timeout = run.clock.timeout(SESSION_TIME_LIMIT)
     const result = await run.agent.runSession({
       ticket,
       directory: run.worktree,
       forkPoint,
       feedback,
+      continueSession,
       signal: AbortSignal.any([timeout, run.abort]),
       output: (raw) => {
         const line = run.filter(raw)
@@ -134,18 +138,22 @@ async function session(
       },
     })
     sessions.push(result)
+    if (result.continued === false) {
+      run.report({ type: 'continuation-fell-back', ticket: nr, session: number })
+    }
     run.report({ type: 'session-finished', ticket: nr, session: number, attempt, ...result })
     throwIfAborted(run)
     if (result.usageLimit === undefined) {
       return { success: result.success, timedOut: timeout.aborted }
     }
-    // Usage limit: no attempt used up; the same attempt restarts after the reset.
+    // Usage limit: no attempt used up; after the reset a new session continues the same attempt.
     if (result.usageLimit === 'credit') {
       // Doesn't reset by itself.
       run.report({ type: 'run-halted', ticket: nr, reason: 'credit' })
       return 'credit'
     }
     await pause(flow, result.usageLimit)
+    continueSession = result.sessionId
   }
 }
 

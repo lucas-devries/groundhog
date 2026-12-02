@@ -160,16 +160,22 @@ export function board(options: BoardOptions = {}, plan: Section[] = []) {
       case 'ticket-taken':
         taken = e.ticket
         break
-      case 'attempt-started': {
-        const title = runOf(current).graph.find((t) => t.number === e.ticket)?.title
+      case 'attempt-started':
+      case 'continuation': {
+        const run = runOf(current)
+        const title = run.graph.find((t) => t.number === e.ticket)?.title
         const name = [`#${e.ticket}`, title].filter(Boolean).join(' ')
-        append(['', { separator: `━━ ${name} · attempt ${e.attempt}/${e.of} ` }])
+        // Folded above, so the ticket and its attempt are known.
+        const { attempt, of } = run.tickets.get(e.ticket) as TicketState
+        const continuation = e.type === 'continuation' ? ' · continuation' : ''
+        append(['', { separator: `━━ ${name} · attempt ${attempt}/${of}${continuation} ` }])
         break
       }
       case 'session-output':
       case 'verification':
       case 'attempt-finished':
       case 'pause':
+      case 'continuation-fell-back':
       case 'session-finished':
       case 'push':
       case 'ticket-done':

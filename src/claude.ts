@@ -30,6 +30,10 @@ function afkNote(forkPoint: string): string {
   ].join('\n')
 }
 
+/** The prompt of a continuation, instead of the implement skill. */
+const CONTINUATION_PROMPT =
+  'The usage limit interrupted this session. The worktree is as you left it. Carry on where you stopped.'
+
 /** `/usage` calls no model and no tool and costs nothing. */
 const USAGE = ['-p', '/usage', '--output-format', 'stream-json', '--verbose']
 
@@ -40,25 +44,33 @@ export function claudeAgent(options: ClaudeOptions): Agent {
     async runSession(request) {
       let prompt = `/mattpocock-skills:implement ${options.repoUrl}/issues/${request.ticket.number}`
       if (request.feedback) prompt += `\n\n${request.feedback}`
-      const stream = evaluation()
-      const call = [
-        'claude',
-        '-p',
-        prompt,
-        '--output-format',
-        'stream-json',
-        '--verbose',
-        '--permission-mode',
-        options.sandbox ? 'bypassPermissions' : 'auto',
-        '--append-system-prompt',
-        afkNote(request.forkPoint),
-      ]
-      const exitCode = await startProcess(
-        options.sandbox?.wrap(call, request.directory) ?? call,
-        { directory: request.directory, env, signal: request.signal },
-        (line) => stream.read(request.output(line)),
-      )
-      return stream.result(exitCode)
+      const callClaude = async (start: string[]) => {
+        const stream = evaluation()
+        const call = [
+          'claude',
+          '-p',
+          ...start,
+          '--output-format',
+          'stream-json',
+          '--verbose',
+          '--permission-mode',
+          options.sandbox ? 'bypassPermissions' : 'auto',
+          '--append-system-prompt',
+          afkNote(request.forkPoint),
+        ]
+        const exitCode = await startProcess(
+          options.sandbox?.wrap(call, request.directory) ?? call,
+          { directory: request.directory, env, signal: request.signal },
+          (line) => stream.read(request.output(line)),
+        )
+        return { session: stream.result(exitCode), startupFailed: stream.startupFailed() }
+      }
+      if (!request.continueSession) return (await callClaude([prompt])).session
+      // Without `--fork-session` the session id, and with it the resume line, stays the same.
+      const resumed = await callClaude([CONTINUATION_PROMPT, '--resume', request.continueSession])
+      if (!resumed.startupFailed) return { ...resumed.session, continued: true }
+      // The resume failed before the model took a turn: a fresh session within the same call.
+      return { ...(await callClaude([prompt])).session, continued: false }
     },
 
     // `/usage` runs without a sandbox.
@@ -131,6 +143,8 @@ interface StreamLine {
   usage?: Record<string, unknown>
   total_cost_usd?: number
   permission_denials?: { tool_name: string; tool_use_id: string; tool_input?: Input }[]
+  /** `result`, e.g. `resume_target_not_found`. */
+  startup_failure_reason?: string
   /** `result` and `assistant` at the usage limit (undocumented). */
   api_error?: string | null
   /** `rate_limit_event`; `resetsAt` in epoch seconds. */
@@ -222,6 +236,9 @@ function evaluation() {
         }
       }
     },
+
+    /** `claude` failed before the model's first turn, for example finding no conversation to resume. */
+    startupFailed: () => result?.startup_failure_reason !== undefined,
 
     result(exitCode: number | null): SessionResult {
       const session: SessionResult = {

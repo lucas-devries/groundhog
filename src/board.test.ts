@@ -275,18 +275,23 @@ test('a ticket goes through its states; the transcripts of every session stay in
   const reset = new Date(2026, 10, 25, 3, 10).getTime()
   s = state({ type: 'pause', ticket: 27, reset, time: reset - 60_000 })
   expect(s[2]).toBe(row('⏸ #27', 'paused at usage limit until 03:10'))
-  s = state(assistant(27, 'three', 3))
+  s = state({ type: 'continuation', ticket: 27, session: 3, time: 0 }, assistant(27, 'three', 3), {
+    type: 'continuation-fell-back',
+    ticket: 27,
+    session: 3,
+    time: 0,
+  })
   expect(s[2]).toBe(row('▶ #27', 'attempt 2/3'))
   expect(s.slice(5, 14)).toEqual([
-    '  ✔ 1 verification green',
-    '',
-    separator('#27 · attempt 2/3'),
     '',
     '⏺ two',
     '  ⛔ Block: Bash curl example.com',
     '  ⏸ Usage limit reached, pause until 03:10',
     '',
+    separator('#27 · attempt 2/3 · continuation'),
+    '',
     '⏺ three',
+    '  ↻ Continuation not possible, the session started fresh',
   ])
 
   s = state(
