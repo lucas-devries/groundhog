@@ -30,6 +30,10 @@ function afkNote(forkPoint: string): string {
   ].join('\n')
 }
 
+/** The prompt of a continuation, instead of the implement skill. */
+const CONTINUATION_PROMPT =
+  'The usage limit interrupted this session. The worktree is as you left it. Carry on where you stopped.'
+
 /** `/usage` calls no model and no tool and costs nothing. */
 const USAGE = ['-p', '/usage', '--output-format', 'stream-json', '--verbose']
 
@@ -40,11 +44,15 @@ export function claudeAgent(options: ClaudeOptions): Agent {
     async runSession(request) {
       let prompt = `/mattpocock-skills:implement ${options.repoUrl}/issues/${request.ticket.number}`
       if (request.feedback) prompt += `\n\n${request.feedback}`
+      // Without `--fork-session` the session id, and with it the resume line, stays the same.
+      const start = request.continueSession
+        ? [CONTINUATION_PROMPT, '--resume', request.continueSession]
+        : [prompt]
       const stream = evaluation()
       const call = [
         'claude',
         '-p',
-        prompt,
+        ...start,
         '--output-format',
         'stream-json',
         '--verbose',

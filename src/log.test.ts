@@ -59,6 +59,19 @@ const lines = (file: string): Event[] =>
     .split('\n')
     .map((l) => JSON.parse(l))
 
+test('run.jsonl marks a session that continues the interrupted one after the usage limit', async () => {
+  const { clone } = throwawayRepo()
+
+  const path = await run(clone, [
+    () => ({ success: false, usageLimit: START, sessionId: 'interrupted' }),
+    commits,
+  ])
+
+  expect(lines(join(path, 'run.jsonl')).filter((e) => e.type === 'continuation')).toEqual([
+    { type: 'continuation', ticket: 2, session: 2, time: expect.any(Number) },
+  ])
+})
+
 test('run.jsonl records every event of the engine as one line, in the run folder', async () => {
   const { clone } = throwawayRepo()
 

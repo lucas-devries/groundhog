@@ -240,6 +240,7 @@ test('state changes of the tickets, verifications, blocks and warnings appear as
       t({ type: 'attempt-started', attempt: 2, of: 3 }),
       t({ type: 'pause', reset: at(3, 10) }),
       t({ type: 'pause', reset: at(3, 10, 27) }),
+      t({ type: 'continuation', session: 3 }),
       t({ type: 'verification', name: 'Check: npm test', ok: true }),
       t({
         type: 'attempt-finished',
@@ -268,6 +269,7 @@ test('state changes of the tickets, verifications, blocks and warnings appear as
       '  ▶ Attempt 2 of 3',
       '  ⏸ Usage limit reached, pause until 03:10',
       '  ⏸ Usage limit reached, pause until 27/11 03:10',
+      '  ▶ Continuing the interrupted session',
       '  ✔ 1 verification green',
       '  ↑ spec/25 pushed: abcdef1',
       '✔ #26 done in attempt 2 · commit abcdef1',

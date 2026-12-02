@@ -8,6 +8,11 @@ export interface SessionRequest {
   forkPoint: string
   /** From the second attempt on: why the last one was red, with the check output. */
   feedback?: string
+  /**
+   * Only after the usage limit: the session id of the interrupted session, whose conversation this
+   * session continues. Absent means a fresh session.
+   */
+  continueSession?: string
   /** Aborts when the session's time limit is reached; the adapter then ends the session. */
   signal: AbortSignal
   /**

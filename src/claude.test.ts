@@ -67,6 +67,25 @@ test('a session calls implement with the ticket URL, with stream-json, permissio
   expect(note).toContain('mattpocock-skills:code-review')
 })
 
+test('a continuation continues the interrupted conversation with the fixed prompt, stream-json, permission mode and AFK note, without implement and fork', async () => {
+  const { agent, calls } = withFake([{ recording: 'claude-session-green.jsonl' }], false)
+
+  await agent.runSession(request({ continueSession: 'interrupted-id', feedback: 'red before' }))
+
+  const args = calls()[0]?.args ?? []
+  expect(args.slice(0, 4)).toEqual([
+    '-p',
+    'The usage limit interrupted this session. The worktree is as you left it. Carry on where you stopped.',
+    '--resume',
+    'interrupted-id',
+  ])
+  expect(args.join(' ')).not.toContain('/mattpocock-skills:implement')
+  expect(args).not.toContain('--fork-session')
+  expect(args.join(' ')).toContain('--output-format stream-json --verbose')
+  expect(args.join(' ')).toContain('--permission-mode auto')
+  expect(args[args.indexOf('--append-system-prompt') + 1]).toContain(FORK_POINT)
+})
+
 test('the session gets the engine gh token and no retry watchdog and no ANTHROPIC_LOG', async () => {
   vi.stubEnv('CLAUDE_CODE_RETRY_WATCHDOG', '1')
   vi.stubEnv('CLAUDE_CODE_RETRY_WATCHDOG_MAX_WAIT_MS', '60000')

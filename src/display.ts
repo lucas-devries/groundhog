@@ -141,6 +141,8 @@ export function display(options: DisplayOptions = {}): (e: Event) => string[] {
         return ['', s.bold(`━━ #${e.ticket} taken`)]
       case 'attempt-started':
         return [`  ${s.cyan('▶')} ${e.attempt > 1 ? `Attempt ${e.attempt} of ${e.of}` : 'Running'}`]
+      case 'continuation':
+        return [`  ${s.cyan('▶')} Continuing the interrupted session`]
       case 'session-finished':
         // The reason of a block is only in the log.
         return (e.blocks ?? []).map((b) =>

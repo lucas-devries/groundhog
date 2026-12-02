@@ -260,3 +260,56 @@ test('the feedback after timed-out checks names the time limit', async () => {
   expect(feedback).toContain('ended after 15 minutes')
   expect(feedback).toContain('half done')
 })
+
+test('after a usage limit the next session continues the interrupted one, again after a second limit', async () => {
+  const continued: (string | undefined)[] = []
+  const limited =
+    (sessionId: string): AgentScript =>
+    (request) => {
+      continued.push(request.continueSession)
+      return { success: false, usageLimit: MINUTE, sessionId }
+    }
+
+  const { events, tracker } = await run([
+    limited('first'),
+    limited('first'),
+    (request) => {
+      continued.push(request.continueSession)
+      return commits(request)
+    },
+  ])
+
+  expect(continued).toEqual([undefined, 'first', 'first'])
+  expect(tracker.ticket(2).open).toBe(false)
+  expect(events.filter((e) => e.type === 'attempt-started')).toHaveLength(1)
+  expect(events.filter((e) => e.type === 'continuation')).toMatchObject([
+    { ticket: 2, session: 2 },
+    { ticket: 2, session: 3 },
+  ])
+})
+
+test('the attempt after red checks and the session after a timeout start fresh', async () => {
+  const clock = manualClock()
+  const continued: (string | undefined)[] = []
+  const record: AgentScript = (request) => {
+    continued.push(request.continueSession)
+    return { success: false, sessionId: 'old' }
+  }
+
+  await run(
+    [
+      record,
+      (request) => {
+        record(request)
+        // Only the time limit makes this attempt red.
+        commits(request)
+        clock.advance(60 * MINUTE)
+        return { success: true, sessionId: 'old' }
+      },
+      record,
+    ],
+    { clock, attempts: 3 },
+  )
+
+  expect(continued).toEqual([undefined, undefined, undefined])
+})

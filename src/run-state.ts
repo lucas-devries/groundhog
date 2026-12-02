@@ -31,6 +31,8 @@ export type TicketEvent = { ticket: number } & (
   | { type: 'pause'; reset: number }
   /** At the usage limit without a reset time: it only goes on with credit. */
   | { type: 'run-halted'; reason: 'credit' }
+  /** The session about to start continues the interrupted one, after the usage limit. */
+  | { type: 'continuation'; session: number }
   /** A line of the session's raw output, filtered. */
   | { type: 'session-output'; session: number; line: string }
   /** `session` counts sessions per ticket in the run, not attempts. */
