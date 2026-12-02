@@ -68,7 +68,13 @@ test('an abort ends a hanging command whose grandchild keeps the output open', a
 function claude(answers: ClaudeAnswer[]) {
   const fake = fakeClaude(answers)
   vi.stubEnv('PATH', `${fake.directory}${delimiter}${process.env.PATH}`)
-  const agent = claudeAgent({ repoUrl: 'https://github.com/o/r', token: 't', sandbox: undefined })
+  const agent = claudeAgent({
+    repoUrl: 'https://github.com/o/r',
+    token: 't',
+    sandbox: undefined,
+    model: 'opus',
+    effort: 'high',
+  })
   return { agent, calls: fake.calls }
 }
 
@@ -98,7 +104,7 @@ function run(input: Partial<RunInput>) {
   const events: Event[] = []
   const result = driveRun({
     spec: 1,
-    choice: { targetBranch: 'main', finish: 'none' },
+    choice: { targetBranch: 'main', finish: 'none', model: 'opus', effort: 'high' },
     directory: clone,
     worktree: worktreeOf(clone),
     checks: ['true'],

@@ -19,7 +19,7 @@ const taken = (nr: number): Event => ({ type: 'ticket-taken', ticket: nr, time: 
 const started: Event = {
   type: 'run-started',
   spec: 25,
-  choice: { targetBranch: 'main', finish: 'merge' },
+  choice: { targetBranch: 'main', finish: 'merge', model: 'opus', effort: 'high' },
   worktree: '/worktrees/spec-25',
   versions: {},
   time: 0,

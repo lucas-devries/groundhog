@@ -38,6 +38,7 @@ function fakeDialog(answers: Answer[]) {
     select: (o: object) => answer({ kind: 'select', ...o }),
     multiselect: (o: object) => answer({ kind: 'multiselect', ...o }),
     confirm: (o: object) => answer({ kind: 'confirm', ...o }),
+    text: (o: object) => answer({ kind: 'text', ...o }),
   } as MenuDialog
   return { dialog, shown }
 }
@@ -55,6 +56,9 @@ const WITHOUT_SKILLS: ClaudeAnswer = { recording: 'claude-init-without-skills.js
 const CONFIG = {
   checks: ['npm ci', 'npm test'],
   attempts: 4,
+  sessionTimeLimit: 90,
+  model: 'opus',
+  effort: 'high',
   targetBranches: ['main', 'develop'],
   sandbox: { hosts: [], off: false },
 }
@@ -134,6 +138,9 @@ test('the menu shows the run, asks for target branch and finish and says that no
         'Checks: npm ci · npm test',
         'Sandbox: on (srt)',
         'Attempts per ticket: 4',
+        'Session time limit: 90 minutes',
+        'Model: opus',
+        'Effort: high',
       ].join('\n'),
     },
     {
@@ -158,7 +165,12 @@ test('the menu shows the run, asks for target branch and finish and says that no
     { kind: 'outro', text: 'No more input needed from here on.' },
   ])
   if (!result.ok) throw new Error(result.message)
-  expect(result.choice).toEqual({ targetBranch: 'develop', finish: 'merge' })
+  expect(result.choice).toEqual({
+    targetBranch: 'develop',
+    finish: 'merge',
+    model: 'opus',
+    effort: 'high',
+  })
   expect(result.token).toBe('gho_secret')
   expect(result.repoUrl).toBe('https://github.com/lucas-devries/groundhog')
   expect(result.config.attempts).toBe(4)
@@ -179,6 +191,98 @@ test('the menu shows the run, asks for target branch and finish and says that no
     'api graphql',
   ])
   expect(git(clone, 'branch', '--list', 'spec/*')).toBe('')
+})
+
+const MODEL_QUESTION = {
+  kind: 'select',
+  message: 'Model: which model runs every session?',
+  options: [
+    { value: 'fable', label: 'fable' },
+    { value: 'opus', label: 'opus' },
+    { value: 'sonnet', label: 'sonnet' },
+    { value: 'haiku', label: 'haiku' },
+    { value: 'other', label: 'other…' },
+  ],
+  initialValue: 'opus',
+}
+const EFFORT_QUESTION = {
+  kind: 'select',
+  message: 'Effort: how hard does every session think?',
+  options: [
+    { value: 'low', label: 'low' },
+    { value: 'medium', label: 'medium' },
+    { value: 'high', label: 'high' },
+    { value: 'xhigh', label: 'xhigh' },
+    { value: 'max', label: 'max' },
+  ],
+  initialValue: 'high',
+}
+const OUTRO = { kind: 'outro', text: 'No more input needed from here on.' }
+const { model: _model, effort: _effort, ...OPEN } = CONFIG
+
+test('with the model open, the menu asks for it after the finish, opus preselected', async () => {
+  const { clone, path } = ready({ config: { ...OPEN, effort: 'low' } })
+
+  const { result, shown } = await run({ clone, path }, ['develop', 'merge', 'sonnet'])
+
+  expect((shown[0] as { text: string }).text).not.toContain('Model:')
+  expect(shown.slice(3)).toEqual([MODEL_QUESTION, OUTRO])
+  expect(result).toMatchObject({ ok: true, choice: { model: 'sonnet', effort: 'low' } })
+  if (result.ok) result.release()
+})
+
+test('"other…" asks for the model name and takes it as typed', async () => {
+  const { clone, path } = ready({ config: { ...OPEN, effort: 'low' } })
+
+  const { result, shown } = await run({ clone, path }, [
+    'develop',
+    'merge',
+    'other',
+    'claude-opus-5-5',
+  ])
+
+  expect(shown[4]).toMatchObject({ kind: 'text', message: 'Model name: an alias or a full name' })
+  const { validate } = shown[4] as { validate: (v: string | undefined) => string | undefined }
+  expect(validate('  ')).toBe('A model name is needed.')
+  expect(validate('claude-opus-5-5')).toBeUndefined()
+  expect(result).toMatchObject({ ok: true, choice: { model: 'claude-opus-5-5' } })
+  if (result.ok) result.release()
+})
+
+test('with the effort open, the menu asks for it after the finish, high preselected', async () => {
+  const { clone, path } = ready({ config: { ...OPEN, model: 'haiku' } })
+
+  const { result, shown } = await run({ clone, path }, ['develop', 'merge', 'max'])
+
+  expect(shown.slice(3)).toEqual([EFFORT_QUESTION, OUTRO])
+  expect(result).toMatchObject({ ok: true, choice: { model: 'haiku', effort: 'max' } })
+  if (result.ok) result.release()
+})
+
+test('with both open, model and then effort come after the confirmation for merging into main', async () => {
+  const { clone, path } = ready({ config: OPEN })
+
+  const { result, shown } = await run({ clone, path }, ['main', 'merge', true, 'fable', 'xhigh'])
+
+  expect(shown.slice(5)).toEqual([MODEL_QUESTION, EFFORT_QUESTION, OUTRO])
+  expect(result).toMatchObject({
+    ok: true,
+    choice: { targetBranch: 'main', finish: 'merge', model: 'fable', effort: 'xhigh' },
+  })
+  if (result.ok) result.release()
+})
+
+test.each([
+  { at: 'the model', answers: ['main', 'pr', CANCEL] },
+  { at: 'the model name', answers: ['main', 'pr', 'other', CANCEL] },
+  { at: 'the effort', answers: ['main', 'pr', 'opus', CANCEL] },
+])('Ctrl+C at $at aborts with exit code 130 and releases the lock', async ({ answers }) => {
+  const { clone, path } = ready({ config: OPEN })
+
+  const { result } = await run({ clone, path }, answers)
+
+  expect(result).toEqual({ ok: false, exitCode: 130, message: 'Aborted. Nothing was changed.' })
+  expect(existsSync(lock(clone))).toBe(false)
 })
 
 test('from a subdirectory the run starts in the repo root', async () => {

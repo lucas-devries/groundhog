@@ -2,6 +2,7 @@ import { once } from 'node:events'
 import { createInterface } from 'node:readline'
 import { PassThrough } from 'node:stream'
 import type { Agent, Hunk, SessionResult, TranscriptItem } from './agent.ts'
+import type { Effort } from './choice.ts'
 import { runInProcessGroup } from './process-group.ts'
 import type { SrtSandbox } from './sandbox.ts'
 
@@ -16,6 +17,10 @@ export interface ClaudeOptions {
    * mode. There is no bypass without a sandbox.
    */
   sandbox: Pick<SrtSandbox, 'wrap'> | undefined
+  /** `--model` of every session. */
+  model: string
+  /** `--effort` of every session. */
+  effort: Effort
 }
 
 /** The AFK note every session gets via `--append-system-prompt`. */
@@ -53,6 +58,10 @@ export function claudeAgent(options: ClaudeOptions): Agent {
           '--output-format',
           'stream-json',
           '--verbose',
+          '--model',
+          options.model,
+          '--effort',
+          options.effort,
           '--permission-mode',
           options.sandbox ? 'bypassPermissions' : 'auto',
           '--append-system-prompt',

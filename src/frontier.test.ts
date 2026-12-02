@@ -35,7 +35,7 @@ async function taken(
   const numbers: number[] = []
   await driveRun({
     spec: 1,
-    choice: { targetBranch: 'main', finish: 'none' },
+    choice: { targetBranch: 'main', finish: 'none', model: 'opus', effort: 'high' },
     ...throwawayDirectories(),
     checks: [],
     tracker,
@@ -132,7 +132,7 @@ test('a tracker error halts the run without making a ticket red', async () => {
 
   const run = driveRun({
     spec: 1,
-    choice: { targetBranch: 'main', finish: 'none' },
+    choice: { targetBranch: 'main', finish: 'none', model: 'opus', effort: 'high' },
     ...throwawayDirectories(),
     checks: [],
     tracker,

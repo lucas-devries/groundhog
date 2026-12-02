@@ -130,10 +130,10 @@ export function display(options: DisplayOptions = {}): (e: Event) => string[] {
           return diff(t, width - 2, s).map((l) => `  ${l}`)
         })
       case 'run-started': {
-        const finish = FINISH[e.choice.finish]
+        const { targetBranch, finish, model, effort } = e.choice
         return [
           s.dim(
-            `${programName(e.versions)} · ${specPlace(e.spec, options.position)} · target branch ${e.choice.targetBranch} · finish ${finish}`,
+            `${programName(e.versions)} · ${specPlace(e.spec, options.position)} · target branch ${targetBranch} · finish ${FINISH[finish]} · model ${model} · effort ${effort}`,
           ),
         ]
       }

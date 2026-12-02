@@ -1,7 +1,7 @@
 import type { Agent } from './agent.ts'
 import { type Choice, integrationBranch } from './choice.ts'
 import { type Clock, MINUTE } from './clock.ts'
-import { DEFAULT_ATTEMPTS } from './config.ts'
+import { DEFAULT_ATTEMPTS, DEFAULT_SESSION_TIME_LIMIT } from './config.ts'
 import { git, gitNetwork } from './git.ts'
 import {
   type CommandOutput,
@@ -33,6 +33,8 @@ export interface RunInput {
   setup?: string[]
   /** Maximum number of attempts per ticket. */
   maxAttempts?: number
+  /** Minutes after which a session is ended. */
+  sessionTimeLimit?: number
   /** Value of the `gh` token; the engine replaces it with `***` in session and check output. */
   token?: string
   /** Versions of groundhog, `claude` and the skill plugin, for the log. */
@@ -73,7 +75,15 @@ const SETUP_TIME_LIMIT = 15 * MINUTE
 
 /** Drives a whole run over the tickets of a spec. */
 export async function driveRun(input: RunInput): Promise<RunResult> {
-  const { spec, choice, worktree, tracker, clock, maxAttempts = DEFAULT_ATTEMPTS } = input
+  const {
+    spec,
+    choice,
+    worktree,
+    tracker,
+    clock,
+    maxAttempts = DEFAULT_ATTEMPTS,
+    sessionTimeLimit = DEFAULT_SESSION_TIME_LIMIT,
+  } = input
   const abort = input.abort ?? new AbortController().signal
   /** What the summary needs. */
   const state = newRunState()
@@ -165,6 +175,7 @@ export async function driveRun(input: RunInput): Promise<RunResult> {
     const run: RunContext = {
       ...input,
       maxAttempts,
+      sessionTimeLimit,
       abort,
       report,
       filter,

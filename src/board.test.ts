@@ -29,7 +29,7 @@ const ticket = (number: number, part: Partial<Ticket> = {}): Ticket => ({
 const started: Event = {
   type: 'run-started',
   spec: 25,
-  choice: { targetBranch: 'main', finish: 'pr' },
+  choice: { targetBranch: 'main', finish: 'pr', model: 'opus', effort: 'high' },
   worktree: '/worktrees/spec-25',
   versions: { groundhog: '1.2.3' },
   time: 0,
@@ -79,13 +79,13 @@ test('the header names the run, with a progress bar, the done tickets and the el
   })
   b.report(graph(ticket(58, { open: false }), ticket(59), ticket(60), ticket(61)))
   // 14 minutes and 59 seconds after the start: only whole minutes count.
-  expect(b.screen(72, 14, 20 * MINUTE - 1000)[0]).toBe(
-    'groundhog 0.2.0  Spec #57 · main → PR      ███░░░░░░░░░  1/4 done · 14m',
+  expect(b.screen(86, 14, 20 * MINUTE - 1000)[0]).toBe(
+    'groundhog 0.2.0  Spec #57 · main → PR · opus · high      ███░░░░░░░░░  1/4 done · 14m',
   )
 })
 
 /** The header of a board after `events`, at the time `now`. */
-const header = (events: Event[], now = NOW, width = 72) =>
+const header = (events: Event[], now = NOW, width = 86) =>
   screen(events, width, 14, now)[0] as string
 
 test('the elapsed time in the header grows with the time of the screen, until the run is finished', () => {
@@ -103,12 +103,12 @@ test('the elapsed time in the header grows with the time of the screen, until th
   expect(header([...run, end], 75 * MINUTE)).toMatch(/ · 3m$/)
 })
 
-test('in a batch at 72 columns the header keeps the place, the bar and the time', () => {
+test('in a batch at 86 columns the header keeps the place, the bar and the time', () => {
   const b = board({ position: { index: 1, total: 3 } })
   b.report({ ...started, spec: 57, versions: { groundhog: '0.2.0' } })
   b.report(numbered(4, [1]))
-  expect(b.screen(72, 14, 14 * MINUTE)[0]).toBe(
-    'groundhog 0.2.0  Spec #57 (1/3) · main → PR ███░░░░░░░░░  1/4 done · 14m',
+  expect(b.screen(86, 14, 14 * MINUTE)[0]).toBe(
+    'groundhog 0.2.0  Spec #57 (1/3) · main → PR · opus · high ███░░░░░░░░░  1/4 done · 14m',
   )
 })
 
@@ -122,17 +122,17 @@ test.each([
   )
 })
 
-// The left part takes 37 cells ("Spec #25 (1/2)": 43), the bar with the count 27, the count 13.
+// The left part takes 51 cells ("Spec #25 (1/2)": 57), the bar with the count 27, the count 13.
 test.each([
   {
     what: 'the margin on the right goes first',
-    width: 65,
-    shown: 'groundhog 1.2.3  Spec #25 · main → PR ░░░░░░░░░░░░  0/0 done · 0m',
+    width: 79,
+    shown: 'groundhog 1.2.3  Spec #25 · main → PR · opus · high ░░░░░░░░░░░░  0/0 done · 0m',
   },
   {
     what: 'then the bar',
-    width: 64,
-    shown: `groundhog 1.2.3  Spec #25 · main → PR${' '.repeat(13)}0/0 done · 0m`,
+    width: 78,
+    shown: `groundhog 1.2.3  Spec #25 · main → PR · opus · high${' '.repeat(13)}0/0 done · 0m`,
   },
   {
     what: 'then the end of the left part',
@@ -147,9 +147,26 @@ test.each([
 // At 51 cells, 37 are left for the left part: 27 for "groundhog 1.2.3  Spec #5 · ", then four
 // characters of 2 cells and the "…". The fifth character does not fit into the cell that is left.
 test.each(['漢', '🎉'])('the header is cut to the width in cells: target branch of %s', (c) => {
-  const choice = { targetBranch: c.repeat(20), finish: 'pr' } as const
+  const choice = {
+    targetBranch: c.repeat(20),
+    finish: 'pr',
+    model: 'opus',
+    effort: 'high',
+  } as const
   expect(header([{ ...started, spec: 5, choice }], NOW, 51)).toBe(
     `groundhog 1.2.3  Spec #5 · ${c.repeat(4)}… 0/0 done · 0m`,
+  )
+})
+
+test('model and effort follow target branch and finish and are truncated with the left part', () => {
+  const choice = { targetBranch: 'main', finish: 'pr', model: 'opus', effort: 'high' } as const
+  const fixed = { ...started, choice }
+
+  expect(header([fixed], NOW, 80)).toBe(
+    'groundhog 1.2.3  Spec #25 · main → PR · opus · high ░░░░░░░░░░░░  0/0 done · 0m',
+  )
+  expect(header([fixed], NOW, 59)).toBe(
+    'groundhog 1.2.3  Spec #25 · main → PR · opus… 0/0 done · 0m',
   )
 })
 
@@ -167,8 +184,8 @@ test('the header of a planned run counts its done tickets before the run reads t
   // The next run is handed over before its first event: the header still shows the run before.
   b.report(started)
   b.next({ position: { index: 2, total: 2 } })
-  expect(b.screen(72, 14, NOW)[0]).toContain('Spec #25 (1/2)')
-  expect(b.screen(72, 14, NOW)[0]).toContain('███░░░░░░░░░  1/4 done')
+  expect(b.screen(86, 14, NOW)[0]).toContain('Spec #25 (1/2)')
+  expect(b.screen(86, 14, NOW)[0]).toContain('███░░░░░░░░░  1/4 done')
 })
 
 test('before the first ticket: header and the task-graph with the state from the tracker', () => {
@@ -189,7 +206,7 @@ test('before the first ticket: header and the task-graph with the state from the
       ),
     ]),
   ).toEqual([
-    'groundhog 1.2.3  Spec #25 · main → PR         1/5 done · 0m',
+    'groundhog 1.2.3  Spec #25 · main → PR · opus … 1/5 done · 0m',
     '',
     row('✔ #26', 'done'),
     row('· #27', 'waiting'),
@@ -491,7 +508,7 @@ test('more tickets than half the window: done tickets are left out first, in tra
   // Half of 14 lines: header, blank and five lines of task-graph.
   const s = screen([started, numbered(7, [1, 3, 4])])
   expect(s.slice(0, 8)).toEqual([
-    'groundhog 1.2.3  Spec #25 · main → PR         3/7 done · 0m',
+    'groundhog 1.2.3  Spec #25 · main → PR · opus … 3/7 done · 0m',
     '',
     row('· #2', 'waiting'),
     row('· #5', 'waiting'),
@@ -1090,7 +1107,7 @@ test('in a batch one board shows every spec with its tickets and keeps them from
   ] as Event[])
     b.report(e)
   expect(b.screen(80, 20, NOW).slice(0, 12)).toEqual([
-    'groundhog 1.2.3  Spec #25 (1/2) · main → PR         ░░░░░░░░░░░░  0/2 done · 0m',
+    'groundhog 1.2.3  Spec #25 (1/2) · main → PR · opus · high         0/2 done · 0m',
     '',
     'Spec #25',
     row('▶ #27', 'running', 80),
@@ -1114,7 +1131,7 @@ test('in a batch one board shows every spec with its tickets and keeps them from
   ] as Event[])
     b.report(e)
   expect(b.screen(80, 22, NOW).slice(0, 16)).toEqual([
-    'groundhog 1.2.3  Spec #31 (2/2) · main → PR         ░░░░░░░░░░░░  0/2 done · 0m',
+    'groundhog 1.2.3  Spec #31 (2/2) · main → PR · opus · high         0/2 done · 0m',
     '',
     'Spec #25',
     row('✔ #27', 'done', 80),
@@ -1143,7 +1160,7 @@ test('in a batch, the heading of every spec stays when done tickets are left out
   b.report(graph(done(26), done(27), done(28), ticket(29)))
   // Half of 14 is 7: header and blank line, two headings, three tickets with the summing line.
   expect(b.screen(60, 14, NOW).slice(0, 8)).toEqual([
-    'groundhog 1.2.3  Spec #25 · main → PR         3/4 done · 0m',
+    'groundhog 1.2.3  Spec #25 · main → PR · opus … 3/4 done · 0m',
     '',
     'Spec #25',
     row('✔ #26', 'done'),

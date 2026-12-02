@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { afterEach, expect, test, vi } from 'vitest'
 import type { SessionRequest } from './agent.ts'
-import { claudeAgent, installedSkills, transcriber } from './claude.ts'
+import { type ClaudeOptions, claudeAgent, installedSkills, transcriber } from './claude.ts'
 import { type ClaudeAnswer, fakeClaude, untilHanging } from './testing/fake-claude.ts'
 
 afterEach(() => {
@@ -16,10 +16,15 @@ const FORK_POINT = '0123456789abcdef0123456789abcdef01234567'
  * A Claude adapter against a fake `claude` in the `PATH`. The fake sandbox starts no real one: it
  * only sets `IN_FAKE_SRT` to the working directory, which the fake `claude` records.
  */
-function withFake(answers: ClaudeAnswer[], sandbox = true) {
+function withFake(
+  answers: ClaudeAnswer[],
+  sandbox = true,
+  fixed: Pick<ClaudeOptions, 'model' | 'effort'> = { model: 'sonnet', effort: 'low' },
+) {
   const claude = fakeClaude(answers)
   vi.stubEnv('PATH', `${claude.directory}${delimiter}${process.env.PATH}`)
   const agent = claudeAgent({
+    ...fixed,
     repoUrl: 'https://github.com/lucas-devries/groundhog',
     token: 'gho_engine',
     sandbox: sandbox
@@ -214,6 +219,26 @@ test('without a sandbox the session runs in auto mode; from attempt 2 on the fee
   )
 })
 
+test.each([true, false])(
+  'every session gets model and effort, also after red checks and in a continuation (sandbox: %s)',
+  async (sandbox) => {
+    const green: ClaudeAnswer = { recording: 'claude-session-green.jsonl' }
+    const { agent, calls } = withFake([green, green, green], sandbox, {
+      model: 'opus',
+      effort: 'high',
+    })
+
+    await agent.runSession(request())
+    await agent.runSession(request({ feedback: 'The last attempt was red.' }))
+    await agent.runSession(request({ continueSession: 'interrupted-id' }))
+
+    expect(calls()).toHaveLength(3)
+    for (const { args } of calls()) {
+      expect(args.join(' ')).toContain('--model opus --effort high')
+    }
+  },
+)
+
 test('a session is only successful with exit 0, is_error false and subtype success', async () => {
   const { agent } = withFake([
     { recording: 'claude-session-green.jsonl', exitCode: 1 },
@@ -319,6 +344,15 @@ test('/usage reports the latest reset of the exhausted windows, otherwise nothin
   expect(await agent.exhaustedUntil(new AbortController().signal)).toBeUndefined()
   expect(calls()[0]?.args.slice(0, 2)).toEqual(['-p', '/usage'])
   expect(calls()[0]?.stdin).toBe('/dev/null')
+})
+
+test('/usage is called without model and effort', async () => {
+  const { agent, calls } = withFake([{ recording: 'claude-usage-free.jsonl' }])
+
+  await agent.exhaustedUntil(new AbortController().signal)
+
+  expect(calls()[0]?.args).not.toContain('--model')
+  expect(calls()[0]?.args).not.toContain('--effort')
 })
 
 test('an aborted /usage ends the call and counts as no answer, whatever it had said', async () => {

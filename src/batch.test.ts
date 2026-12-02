@@ -105,12 +105,13 @@ function handOver(specs: number[]) {
       checks: ['true'],
       setup: [],
       attempts: 3,
+      sessionTimeLimit: 90,
       targetBranches: ['main'],
       sandbox: { hosts: [], off: true },
     },
     worktree: (spec) => `${clone}-spec-${spec}`,
     specs,
-    choice: { targetBranch: 'main', finish: 'none' },
+    choice: { targetBranch: 'main', finish: 'none', model: 'opus', effort: 'high' },
     // Without the retries of the GitHub adapter there is nothing to warn about.
     tracker: Object.assign(new InMemoryTracker('me', []), {
       warnTo: () => {},
@@ -134,7 +135,7 @@ const halted = (halted: NonNullable<RunResult['halted']>): RunResult => ({ ...gr
 const started = (spec: number): Event => ({
   type: 'run-started',
   spec,
-  choice: { targetBranch: 'main', finish: 'none' },
+  choice: { targetBranch: 'main', finish: 'none', model: 'opus', effort: 'high' },
   worktree: '/worktrees/spec',
   versions: {},
   time: 0,
@@ -177,6 +178,15 @@ test.each([
 
   expect(exitCode).toBe(code)
   expect(release).toHaveBeenCalledOnce()
+})
+
+test('every run gets the attempts and the session time limit of the project config', async () => {
+  const { driven } = await runs([57, 58], [() => green, () => green])
+
+  expect(driven).toMatchObject([
+    { spec: 57, maxAttempts: 3, sessionTimeLimit: 90 },
+    { spec: 58, maxAttempts: 3, sessionTimeLimit: 90 },
+  ])
 })
 
 test('a run that throws ends with exit code 1, the message and no signal handler left', async () => {

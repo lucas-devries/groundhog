@@ -21,7 +21,7 @@ async function run(
   const events: Event[] = []
   await driveRun({
     spec: 1,
-    choice: { targetBranch: 'main', finish: 'none' },
+    choice: { targetBranch: 'main', finish: 'none', model: 'opus', effort: 'high' },
     directory,
     worktree,
     checks,
@@ -563,7 +563,7 @@ test('a remote that is unreachable for a while is waited out at every step, with
 
   const result = await driveRun({
     spec: 1,
-    choice: { targetBranch: 'main', finish: 'merge' },
+    choice: { targetBranch: 'main', finish: 'merge', model: 'opus', effort: 'high' },
     directory: clone,
     worktree: worktreeOf(clone),
     checks: ['true'],
@@ -600,7 +600,7 @@ async function halting(directory: string, tracker: InMemoryTracker, script: Agen
   const events: Event[] = []
   const result = await driveRun({
     spec: 1,
-    choice: { targetBranch: 'main', finish: 'merge' },
+    choice: { targetBranch: 'main', finish: 'merge', model: 'opus', effort: 'high' },
     directory,
     worktree: worktreeOf(directory),
     checks: ['true'],

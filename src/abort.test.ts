@@ -32,7 +32,7 @@ function setup(tracker = twoTickets()) {
   const run = (clone: string, script: AgentScript[], attempts?: number) =>
     driveRun({
       spec: 1,
-      choice: { targetBranch: 'main', finish: 'none' },
+      choice: { targetBranch: 'main', finish: 'none', model: 'opus', effort: 'high' },
       directory: clone,
       worktree: worktreeOf(clone),
       checks: ['true'],

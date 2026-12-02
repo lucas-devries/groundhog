@@ -18,6 +18,7 @@ async function flow(script: AgentScript[], abort = new AbortController()) {
     worktree: clone,
     checks: ['true'],
     maxAttempts: 2,
+    sessionTimeLimit: 60,
     tracker: new InMemoryTracker('me', [ticket]),
     agent: fakeAgent(script),
     sandbox: passthrough,

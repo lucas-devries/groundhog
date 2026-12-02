@@ -31,7 +31,7 @@ async function run(
   const events: Event[] = []
   const result = await driveRun({
     spec: 1,
-    choice: { targetBranch: 'main', finish: 'none' },
+    choice: { targetBranch: 'main', finish: 'none', model: 'opus', effort: 'high' },
     directory: clone,
     worktree: worktreeOf(clone),
     checks: ['grep -sqx green green || { echo "not green"; false; }'],
@@ -162,7 +162,7 @@ test('the summary names the run and one line per ticket; the spec gets it as a c
       (a) => ({ ...red(a), tokens: { input_tokens: 4711 }, costUsd: 1.5 }),
     ],
     {
-      choice: { targetBranch: 'main', finish: 'pr' },
+      choice: { targetBranch: 'main', finish: 'pr', model: 'opus', effort: 'high' },
       versions: { groundhog: '1.0.0', claude: '2.1.0', skills: '1.3.2' },
     },
   )
