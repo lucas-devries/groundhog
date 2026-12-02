@@ -54,6 +54,10 @@ _Avoid_: Workspace, run directory, sandbox directory
 A single agent call on exactly one ticket within a run.
 _Avoid_: Run (the former German term, now taken by a whole run), Iteration
 
+**Continuation**:
+A session that picks up the conversation of the previous session of the same attempt instead of starting anew, after the usage limit interrupted it. It stays a session of its own, and only happens within a run.
+_Avoid_: Resume, Retry
+
 **AFK note**:
 The fixed addition the engine hands every session, so that it runs to the end without humans.
 _Avoid_: system prompt, extra prompt, AFK-Hinweis (former German term)
