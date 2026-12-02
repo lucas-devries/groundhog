@@ -17,10 +17,10 @@ export interface ClaudeOptions {
    * mode. There is no bypass without a sandbox.
    */
   sandbox: Pick<SrtSandbox, 'wrap'> | undefined
-  /** `--model` of every session; without it no flag. */
-  model?: string
-  /** `--effort` of every session; without it no flag. */
-  effort?: Effort
+  /** `--model` of every session. */
+  model: string
+  /** `--effort` of every session. */
+  effort: Effort
 }
 
 /** The AFK note every session gets via `--append-system-prompt`. */
@@ -58,8 +58,10 @@ export function claudeAgent(options: ClaudeOptions): Agent {
           '--output-format',
           'stream-json',
           '--verbose',
-          ...(options.model ? ['--model', options.model] : []),
-          ...(options.effort ? ['--effort', options.effort] : []),
+          '--model',
+          options.model,
+          '--effort',
+          options.effort,
           '--permission-mode',
           options.sandbox ? 'bypassPermissions' : 'auto',
           '--append-system-prompt',

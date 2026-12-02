@@ -57,7 +57,12 @@ test.each(['merge', 'pr', 'none'] as const)(
   async (finish) => {
     const { clone } = throwawayRepo()
 
-    await run(clone, new InMemoryTracker('me', [ticket(2)]), { targetBranch: 'main', finish })
+    await run(clone, new InMemoryTracker('me', [ticket(2)]), {
+      targetBranch: 'main',
+      finish,
+      model: 'opus',
+      effort: 'high',
+    })
 
     expectWorktreeRemoved(clone)
   },
@@ -71,7 +76,7 @@ test('a worktree that cannot be removed only warns; the run ends with the summar
   const result = await run(
     clone,
     tracker,
-    { targetBranch: 'main', finish: 'none' },
+    { targetBranch: 'main', finish: 'none', model: 'opus', effort: 'high' },
     [
       (request) => {
         git(clone, 'worktree', 'lock', request.directory)
@@ -96,7 +101,7 @@ test('merge reports the push into the target branch', async () => {
   await run(
     clone,
     new InMemoryTracker('me', [ticket(2)]),
-    { targetBranch: 'main', finish: 'merge' },
+    { targetBranch: 'main', finish: 'merge', model: 'opus', effort: 'high' },
     [implementsTicket],
     (e) => events.push(e),
   )
@@ -111,7 +116,12 @@ test('merge: merge commit of the integration branch into the target branch, push
   const { remote, clone } = throwawayRepo()
   const tracker = new InMemoryTracker('me', [ticket(2), ticket(3)])
 
-  const result = await run(clone, tracker, { targetBranch: 'main', finish: 'merge' })
+  const result = await run(clone, tracker, {
+    targetBranch: 'main',
+    finish: 'merge',
+    model: 'opus',
+    effort: 'high',
+  })
 
   const merge = git(remote, 'rev-parse', 'main')
   expect(result.finish).toEqual({ type: 'merged', commit: merge })
@@ -125,15 +135,20 @@ test('merge with conflict: merge aborted, integration and target branch unchange
   const tracker = new InMemoryTracker('me', [ticket(2)])
   let main = ''
 
-  const result = await run(clone, tracker, { targetBranch: 'main', finish: 'merge' }, [
-    (request) => {
-      const other = newClone()
-      commitFile(other, '2.txt', 'different', 'meanwhile on main')
-      git(other, 'push', '-q', 'origin', 'main')
-      main = git(other, 'rev-parse', 'HEAD')
-      return implementsTicket(request)
-    },
-  ])
+  const result = await run(
+    clone,
+    tracker,
+    { targetBranch: 'main', finish: 'merge', model: 'opus', effort: 'high' },
+    [
+      (request) => {
+        const other = newClone()
+        commitFile(other, '2.txt', 'different', 'meanwhile on main')
+        git(other, 'push', '-q', 'origin', 'main')
+        main = git(other, 'rev-parse', 'HEAD')
+        return implementsTicket(request)
+      },
+    ],
+  )
 
   expect(result.finish).toEqual({ type: 'conflict' })
   expect(git(remote, 'rev-parse', 'main')).toBe(main)
@@ -153,7 +168,12 @@ test.each(['merge', 'pr', 'none'] as const)(
     ])
     const main = git(remote, 'rev-parse', 'main')
 
-    const result = await run(clone, tracker, { targetBranch: 'main', finish })
+    const result = await run(clone, tracker, {
+      targetBranch: 'main',
+      finish,
+      model: 'opus',
+      effort: 'high',
+    })
 
     expect(result.finish).toEqual({ type: 'skipped', reason: 'tickets open' })
     expect(git(remote, 'log', '--format=%s', 'spec/1')).toBe('Implement ticket 2\ninit')
@@ -170,7 +190,12 @@ test('PR: from the integration branch onto the target branch with Closes, link o
   const tracker = new InMemoryTracker('me', [ticket(2)])
   const main = git(remote, 'rev-parse', 'main')
 
-  const result = await run(clone, tracker, { targetBranch: 'main', finish: 'pr' })
+  const result = await run(clone, tracker, {
+    targetBranch: 'main',
+    finish: 'pr',
+    model: 'opus',
+    effort: 'high',
+  })
 
   expect(tracker.prs).toEqual([
     {
@@ -192,7 +217,12 @@ test('none: the name of the integration branch is on the spec, nothing else happ
   const tracker = new InMemoryTracker('me', [ticket(2)])
   const main = git(remote, 'rev-parse', 'main')
 
-  const result = await run(clone, tracker, { targetBranch: 'main', finish: 'none' })
+  const result = await run(clone, tracker, {
+    targetBranch: 'main',
+    finish: 'none',
+    model: 'opus',
+    effort: 'high',
+  })
 
   expect(result.finish).toEqual({ type: 'none' })
   expect(tracker.comments(1).slice(0, -1)).toEqual(['Integration branch: spec/1'])

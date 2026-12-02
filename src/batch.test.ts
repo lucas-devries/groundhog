@@ -111,7 +111,7 @@ function handOver(specs: number[]) {
     },
     worktree: (spec) => `${clone}-spec-${spec}`,
     specs,
-    choice: { targetBranch: 'main', finish: 'none' },
+    choice: { targetBranch: 'main', finish: 'none', model: 'opus', effort: 'high' },
     // Without the retries of the GitHub adapter there is nothing to warn about.
     tracker: Object.assign(new InMemoryTracker('me', []), {
       warnTo: () => {},
@@ -135,7 +135,7 @@ const halted = (halted: NonNullable<RunResult['halted']>): RunResult => ({ ...gr
 const started = (spec: number): Event => ({
   type: 'run-started',
   spec,
-  choice: { targetBranch: 'main', finish: 'none' },
+  choice: { targetBranch: 'main', finish: 'none', model: 'opus', effort: 'high' },
   worktree: '/worktrees/spec',
   versions: {},
   time: 0,

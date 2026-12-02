@@ -30,7 +30,7 @@ async function run(
   options.afterOpen?.(log.path)
   await driveRun({
     spec: 1,
-    choice: { targetBranch: 'main', finish: 'none' },
+    choice: { targetBranch: 'main', finish: 'none', model: 'opus', effort: 'high' },
     directory: clone,
     worktree: worktreeOf(clone),
     checks,
@@ -124,7 +124,7 @@ test('run.jsonl records every event of the engine as one line, in the run folder
   })
   expect(events[0]).toMatchObject({
     spec: 1,
-    choice: { targetBranch: 'main', finish: 'none' },
+    choice: { targetBranch: 'main', finish: 'none', model: 'opus', effort: 'high' },
     versions: { groundhog: '1.0.0', claude: '2.1.0', skills: '1.3.2' },
   })
   expect(events[4]).toMatchObject({

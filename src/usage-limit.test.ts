@@ -32,7 +32,7 @@ async function run(
   const events: Event[] = []
   const result: RunResult = await driveRun({
     spec: 1,
-    choice: { targetBranch: 'main', finish: 'none' },
+    choice: { targetBranch: 'main', finish: 'none', model: 'opus', effort: 'high' },
     directory: clone,
     worktree: worktreeOf(clone),
     checks: options.checks ?? ['true'],

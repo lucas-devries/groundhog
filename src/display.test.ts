@@ -208,7 +208,7 @@ test('state changes of the tickets, verifications, blocks and warnings appear as
       {
         type: 'run-started',
         spec: 25,
-        choice: { targetBranch: 'main', finish: 'pr' },
+        choice: { targetBranch: 'main', finish: 'pr', model: 'opus', effort: 'high' },
         worktree: '/worktrees/spec-25',
         versions: { groundhog: '1.0.0', claude: '2.1.0' },
         time: at(1),
@@ -257,7 +257,7 @@ test('state changes of the tickets, verifications, blocks and warnings appear as
     ]),
   ).toBe(
     [
-      'groundhog 1.0.0 · Spec #25 · target branch main · finish PR',
+      'groundhog 1.0.0 · Spec #25 · target branch main · finish PR · model opus · effort high',
       '',
       '━━ #26 taken',
       '  ▶ Running',
@@ -381,24 +381,23 @@ test('a halt on an error shows the error, then says to run the same command agai
 const started = (finish: 'merge' | 'pr' | 'none'): Event => ({
   type: 'run-started',
   spec: 25,
-  choice: { targetBranch: 'main', finish },
+  choice: { targetBranch: 'main', finish, model: 'opus', effort: 'high' },
   worktree: '/worktrees/spec-25',
   versions: {},
   time: 0,
 })
 test.each([
-  { total: 3, header: 'groundhog · Spec #25 (2/3) · target branch main · finish PR' },
-  { total: 1, header: 'groundhog · Spec #25 · target branch main · finish PR' },
+  {
+    total: 3,
+    header:
+      'groundhog · Spec #25 (2/3) · target branch main · finish PR · model opus · effort high',
+  },
+  {
+    total: 1,
+    header: 'groundhog · Spec #25 · target branch main · finish PR · model opus · effort high',
+  },
 ])('in a batch of $total the header reads "$header"', ({ total, header }) => {
   expect(text([started('pr')], { position: { index: Math.min(2, total), total } })).toBe(header)
-})
-
-test('model and effort fixed for the run follow the finish in the header', () => {
-  const choice = { targetBranch: 'main', finish: 'pr', model: 'opus', effort: 'high' } as const
-
-  expect(text([{ ...started('pr'), choice } as Event])).toBe(
-    'groundhog · Spec #25 · target branch main · finish PR · model opus · effort high',
-  )
 })
 
 const finished = (finish: FinishResult): Event => ({
@@ -483,7 +482,7 @@ test('a real session, reported through the engine, appears continuously without 
   const events: Event[] = []
   await driveRun({
     spec: 1,
-    choice: { targetBranch: 'main', finish: 'none' },
+    choice: { targetBranch: 'main', finish: 'none', model: 'opus', effort: 'high' },
     directory: clone,
     worktree: worktreeOf(clone),
     checks: ['true'],

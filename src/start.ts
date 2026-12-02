@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { accessSync, constants } from 'node:fs'
+import { EFFORTS, type Effort, MODELS } from './choice.ts'
 import { installedSkills } from './claude.ts'
 import { MINUTE } from './clock.ts'
 import { type Config, readConfig } from './config.ts'
@@ -37,6 +38,10 @@ export interface MenuDialog {
     active: string
     inactive: string
   }): Promise<boolean | CtrlC>
+  text(o: {
+    message: string
+    validate: (value: string | undefined) => string | undefined
+  }): Promise<string | CtrlC>
 }
 
 export interface StartOptions {
@@ -70,7 +75,7 @@ export interface Ready {
   worktree: (spec: number) => string
   /** The batch in the order it runs. */
   specs: number[]
-  /** Target branch and finish, the same for every run of the batch. */
+  /** Target branch, finish, model and effort, the same for every run of the batch. */
   choice: Choice
   tracker: GitHubTracker
   /** The `gh` token. */
@@ -509,7 +514,38 @@ async function menu(
     )
     if (!yes) throw new Abort(NOTHING_CHANGED)
   }
+  const model = config.model ?? (await askModel(dialog))
+  const effort =
+    config.effort ??
+    (answer(
+      await dialog.select({
+        message: 'Effort: how hard does every session think?',
+        options: EFFORTS.map((e) => ({ value: e, label: e })),
+        initialValue: 'high',
+      }),
+    ) as Effort)
   dialog.outro('No more input needed from here on.')
-  const { model, effort } = config
-  return { targetBranch, finish, ...(model && { model }), ...(effort && { effort }) }
+  return { targetBranch, finish, model, effort }
+}
+
+/** The model of the batch: an alias, or "other…" and any name typed in. */
+async function askModel(dialog: MenuDialog): Promise<string> {
+  const model = answer(
+    await dialog.select({
+      message: 'Model: which model runs every session?',
+      options: [
+        ...MODELS.map((m) => ({ value: m, label: m })),
+        { value: 'other', label: 'other…' },
+      ],
+      initialValue: 'opus',
+    }),
+  )
+  if (model !== 'other') return model
+  const name = answer(
+    await dialog.text({
+      message: 'Model name: an alias or a full name',
+      validate: (v) => (v?.trim() ? undefined : 'A model name is needed.'),
+    }),
+  )
+  return name.trim()
 }

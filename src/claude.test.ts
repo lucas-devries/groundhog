@@ -19,7 +19,7 @@ const FORK_POINT = '0123456789abcdef0123456789abcdef01234567'
 function withFake(
   answers: ClaudeAnswer[],
   sandbox = true,
-  fixed: Pick<ClaudeOptions, 'model' | 'effort'> = {},
+  fixed: Pick<ClaudeOptions, 'model' | 'effort'> = { model: 'sonnet', effort: 'low' },
 ) {
   const claude = fakeClaude(answers)
   vi.stubEnv('PATH', `${claude.directory}${delimiter}${process.env.PATH}`)
@@ -220,7 +220,7 @@ test('without a sandbox the session runs in auto mode; from attempt 2 on the fee
 })
 
 test.each([true, false])(
-  'with model and effort fixed, every session gets them, also after red checks and in a continuation (sandbox: %s)',
+  'every session gets model and effort, also after red checks and in a continuation (sandbox: %s)',
   async (sandbox) => {
     const green: ClaudeAnswer = { recording: 'claude-session-green.jsonl' }
     const { agent, calls } = withFake([green, green, green], sandbox, {
@@ -238,15 +238,6 @@ test.each([true, false])(
     }
   },
 )
-
-test('without model and effort the session is called without the flags', async () => {
-  const { agent, calls } = withFake([{ recording: 'claude-session-green.jsonl' }])
-
-  await agent.runSession(request())
-
-  expect(calls()[0]?.args).not.toContain('--model')
-  expect(calls()[0]?.args).not.toContain('--effort')
-})
 
 test('a session is only successful with exit 0, is_error false and subtype success', async () => {
   const { agent } = withFake([
@@ -355,11 +346,8 @@ test('/usage reports the latest reset of the exhausted windows, otherwise nothin
   expect(calls()[0]?.stdin).toBe('/dev/null')
 })
 
-test('/usage is called without model and effort, even when they are fixed', async () => {
-  const { agent, calls } = withFake([{ recording: 'claude-usage-free.jsonl' }], true, {
-    model: 'opus',
-    effort: 'high',
-  })
+test('/usage is called without model and effort', async () => {
+  const { agent, calls } = withFake([{ recording: 'claude-usage-free.jsonl' }])
 
   await agent.exhaustedUntil(new AbortController().signal)
 
