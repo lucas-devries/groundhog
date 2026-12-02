@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { EFFORTS, type Effort, MODELS } from './choice.ts'
 import {
   type Config,
   DEFAULT_ATTEMPTS,
@@ -28,6 +29,11 @@ export interface Dialog {
     initialValues: string[]
     required: true
   }): Promise<string[] | CtrlC>
+  select(o: {
+    message: string
+    options: { value: string; label: string }[]
+    initialValue: string
+  }): Promise<string | CtrlC>
   confirm(o: {
     message: string
     initialValue: boolean
@@ -46,6 +52,8 @@ export interface InitOptions {
 
 const abort = (message: string) => ({ exitCode: 1, message })
 const CTRL_C = { exitCode: 130, message: `Aborted. ${FILE} was not written.` }
+/** The answer that leaves model or effort open, so the menu asks for it at every start. */
+const ASK = { value: 'ask', label: 'ask at every start' }
 
 /**
  * `groundhog init`: asks for the project config, writes only `groundhog.json` and, if it differs
@@ -154,11 +162,44 @@ export async function init({
   })
   if (typeof sessionTimeLimit === 'symbol') return CTRL_C
 
+  // A name that is not an alias comes back under "other…".
+  const typedIn = MODELS.some((m) => m === defaults.model) ? undefined : defaults.model
+  const modelAnswer = await dialog.select({
+    message: 'Model: which model runs every session?',
+    options: [
+      ...MODELS.map((m) => ({ value: m, label: m })),
+      { value: 'other', label: 'other…' },
+      ASK,
+    ],
+    initialValue: typedIn === undefined ? (defaults.model ?? ASK.value) : 'other',
+  })
+  if (typeof modelAnswer === 'symbol') return CTRL_C
+  // Decided on the answer, not the name: a model typed in as "ask" is still a model.
+  let model = modelAnswer === ASK.value ? undefined : modelAnswer
+  if (modelAnswer === 'other') {
+    const name = await dialog.text({
+      message: 'Model name: an alias or a full name',
+      initialValue: typedIn ?? '',
+      validate: (v) => (v?.trim() ? undefined : 'A model name is needed.'),
+    })
+    if (typeof name === 'symbol') return CTRL_C
+    model = name.trim()
+  }
+
+  const effort = await dialog.select({
+    message: 'Effort: how hard does every session think?',
+    options: [...EFFORTS.map((e) => ({ value: e, label: e })), ASK],
+    initialValue: defaults.effort ?? ASK.value,
+  })
+  if (typeof effort === 'symbol') return CTRL_C
+
   const config: Config = {
     checks: lines(checks),
     setup: lines(setup),
     attempts: Number(attempts),
     sessionTimeLimit: Number(sessionTimeLimit),
+    ...(model !== undefined && { model }),
+    ...(effort !== ASK.value && { effort: effort as Effort }),
     targetBranches: order.filter((b) => targetBranches.includes(b)),
     sandbox: {
       hosts: hosts

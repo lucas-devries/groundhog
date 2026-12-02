@@ -23,6 +23,7 @@ function fakeDialog(answers: Answer[]) {
     multiline: (o) => answer({ kind: 'multiline', ...o }),
     text: (o) => answer({ kind: 'text', ...o }),
     multiselect: (o) => answer({ kind: 'multiselect', ...o }),
+    select: (o) => answer({ kind: 'select', ...o }),
     confirm: (o) => answer({ kind: 'confirm', ...o }),
     info: (text) => shown.push({ kind: 'info', text }),
   } as Dialog
@@ -53,6 +54,8 @@ test('on No, init writes groundhog.json with all fields, commits nothing and nam
     'a.com, b.com',
     '5',
     '45',
+    'opus',
+    'xhigh',
     false,
   ])
 
@@ -70,6 +73,8 @@ test('on No, init writes groundhog.json with all fields, commits nothing and nam
   ],
   "attempts": 5,
   "sessionTimeLimit": 45,
+  "model": "opus",
+  "effort": "xhigh",
   "targetBranches": [
     "main",
     "develop"
@@ -93,7 +98,7 @@ test('on No, init writes groundhog.json with all fields, commits nothing and nam
 test('on Yes, init commits a new groundhog.json on the current branch and says so', async () => {
   const clone = githubClone()
   git(clone, 'switch', '-q', '-c', 'setup')
-  const { dialog } = fakeDialog(['true', '', ['main'], '', '3', '60', true])
+  const { dialog } = fakeDialog(['true', '', ['main'], '', '3', '60', 'ask', 'ask', true])
 
   const result = await start(clone, dialog)
 
@@ -115,7 +120,7 @@ test('on Yes, a changed groundhog.json is committed alone; other changes stay an
   writeFileSync(join(clone, 'staged.txt'), 'new')
   git(clone, 'add', 'staged.txt')
   const heads = git(clone, 'ls-remote', '--heads', 'origin')
-  const { dialog } = fakeDialog([true, 'true', '', ['main'], '', '3', '60', true])
+  const { dialog } = fakeDialog([true, 'true', '', ['main'], '', '3', '60', 'ask', 'ask', true])
 
   const result = await start(clone, dialog)
 
@@ -128,11 +133,11 @@ test('on Yes, a changed groundhog.json is committed alone; other changes stay an
 
 test('a second init that keeps every value of a committed config asks no commit question', async () => {
   const clone = githubClone()
-  await start(clone, fakeDialog(['true', '', ['main'], '', '3', '60', true]).dialog)
+  await start(clone, fakeDialog(['true', '', ['main'], '', '3', '60', 'ask', 'ask', true]).dialog)
   // Hides untracked and ignored files from a plain `git status`; init must not rely on that.
   git(clone, 'config', 'status.showUntrackedFiles', 'no')
   const head = git(clone, 'rev-parse', 'HEAD')
-  const { dialog, shown } = fakeDialog(['true', '', ['main'], '', '3', '60'])
+  const { dialog, shown } = fakeDialog(['true', '', ['main'], '', '3', '60', 'ask', 'ask'])
 
   const result = await start(clone, dialog)
 
@@ -142,10 +147,36 @@ test('a second init that keeps every value of a committed config asks no commit 
   expect(result.message).toMatch(/^[^\n]*project config.*unchanged.*groundhog <spec>[^\n]*$/)
 })
 
+test('confirming a prefilled fixed model and effort, a full name included, leaves the file unchanged', async () => {
+  const clone = githubClone()
+  await start(
+    clone,
+    fakeDialog(['true', '', ['main'], '', '3', '60', 'other', 'claude-x-1', 'max', true]).dialog,
+  )
+  const before = file(clone)
+  const { dialog, shown } = fakeDialog([
+    'true',
+    '',
+    ['main'],
+    '',
+    '3',
+    '60',
+    'other',
+    'claude-x-1',
+    'max',
+  ])
+
+  const result = await start(clone, dialog)
+
+  expect(file(clone)).toBe(before)
+  expect(shown).not.toContainEqual(expect.objectContaining({ kind: 'confirm' }))
+  expect(result.message).toMatch(/unchanged/)
+})
+
 test('a second init with a changed value asks the commit question again', async () => {
   const clone = githubClone()
-  await start(clone, fakeDialog(['true', '', ['main'], '', '3', '60', true]).dialog)
-  const { dialog, shown } = fakeDialog(['true', '', ['main'], '', '4', '60', true])
+  await start(clone, fakeDialog(['true', '', ['main'], '', '3', '60', 'ask', 'ask', true]).dialog)
+  const { dialog, shown } = fakeDialog(['true', '', ['main'], '', '4', '60', 'ask', 'ask', true])
 
   const result = await start(clone, dialog)
 
@@ -158,16 +189,16 @@ test('a second init with a changed value asks the commit question again', async 
 test('an untracked config is offered for commit even if git status hides untracked files', async () => {
   const clone = githubClone()
   git(clone, 'config', 'status.showUntrackedFiles', 'no')
-  const { dialog } = fakeDialog(['true', '', ['main'], '', '3', '60', true])
+  const { dialog } = fakeDialog(['true', '', ['main'], '', '3', '60', 'ask', 'ask', true])
 
   await start(clone, dialog)
 
   expect(git(clone, 'show', '--name-status', '--format=')).toBe('A\tgroundhog.json')
 })
 
-test('init asks seven questions: checks, setup, target branches with the default branch first, hosts below the fixed list, attempts, session time limit, commit', async () => {
+test('init asks nine questions: checks, setup, target branches with the default branch first, hosts below the fixed list, attempts, session time limit, model, effort, commit', async () => {
   const clone = githubClone()
-  const { dialog, shown } = fakeDialog(['true', '', ['main'], '', '3', '60', false])
+  const { dialog, shown } = fakeDialog(['true', '', ['main'], '', '3', '60', 'ask', 'ask', false])
 
   await start(clone, dialog)
 
@@ -192,6 +223,32 @@ test('init asks seven questions: checks, setup, target branches with the default
       initialValue: '60',
     }),
     {
+      kind: 'select',
+      message: 'Model: which model runs every session?',
+      options: [
+        { value: 'fable', label: 'fable' },
+        { value: 'opus', label: 'opus' },
+        { value: 'sonnet', label: 'sonnet' },
+        { value: 'haiku', label: 'haiku' },
+        { value: 'other', label: 'other…' },
+        { value: 'ask', label: 'ask at every start' },
+      ],
+      initialValue: 'ask',
+    },
+    {
+      kind: 'select',
+      message: 'Effort: how hard does every session think?',
+      options: [
+        { value: 'low', label: 'low' },
+        { value: 'medium', label: 'medium' },
+        { value: 'high', label: 'high' },
+        { value: 'xhigh', label: 'xhigh' },
+        { value: 'max', label: 'max' },
+        { value: 'ask', label: 'ask at every start' },
+      ],
+      initialValue: 'ask',
+    },
+    {
       kind: 'confirm',
       message: 'Commit groundhog.json now?',
       initialValue: true,
@@ -207,7 +264,7 @@ test('init asks seven questions: checks, setup, target branches with the default
 })
 
 test('checks need at least one command, attempts a whole number from 1 to 10, the session time limit one from 1 to 240', async () => {
-  const { dialog, shown } = fakeDialog(['true', '', ['main'], '', '3', '60', false])
+  const { dialog, shown } = fakeDialog(['true', '', ['main'], '', '3', '60', 'ask', 'ask', false])
   await start(githubClone(), dialog)
   type Validates = { validate: (value: string) => string | undefined }
   const checks = shown[0] as Validates
@@ -228,7 +285,17 @@ test('checks need at least one command, attempts a whole number from 1 to 10, th
 
 test('the order of the target branches follows the list, not the selection', async () => {
   const clone = githubClone()
-  const { dialog } = fakeDialog(['true', '', ['develop', 'main'], '', '3', '60', false])
+  const { dialog } = fakeDialog([
+    'true',
+    '',
+    ['develop', 'main'],
+    '',
+    '3',
+    '60',
+    'ask',
+    'ask',
+    false,
+  ])
 
   await start(clone, dialog)
 
@@ -248,7 +315,7 @@ test.each([
     const scripts = { build: 'tsc', test: 'vitest', typecheck: 'tsc --noEmit', lint: 'biome check' }
     writeFileSync(join(clone, 'package.json'), JSON.stringify({ scripts }))
     if (lockfile) writeFileSync(join(clone, lockfile), '')
-    const { dialog, shown } = fakeDialog(['true', '', ['main'], '', '3', '60', false])
+    const { dialog, shown } = fakeDialog(['true', '', ['main'], '', '3', '60', 'ask', 'ask', false])
 
     await start(clone, dialog)
 
@@ -271,7 +338,7 @@ test.each<[string, string | undefined, string]>([
       `{ ${setup} "checks": ["true"], "targetBranches": ["main"] }`,
     )
   }
-  const { dialog, shown } = fakeDialog(['true', '', ['main'], '', '3', '60', false])
+  const { dialog, shown } = fakeDialog(['true', '', ['main'], '', '3', '60', 'ask', 'ask', false])
 
   await start(clone, dialog)
 
@@ -282,10 +349,10 @@ test.each<[string, string | undefined, string]>([
   expect(JSON.parse(file(clone)).setup).toEqual([])
 })
 
-test('Ctrl+C at any of the six earlier questions writes nothing', async () => {
-  for (let question = 0; question < 6; question++) {
+test('Ctrl+C at any of the earlier questions, the model name included, writes nothing', async () => {
+  for (let question = 0; question < 9; question++) {
     const clone = githubClone()
-    const answers: Answer[] = ['true', '', ['main'], '', '3', '60']
+    const answers: Answer[] = ['true', '', ['main'], '', '3', '60', 'other', 'x', 'high']
     answers[question] = CANCEL
     const { dialog } = fakeDialog(answers)
 
@@ -296,9 +363,97 @@ test('Ctrl+C at any of the six earlier questions writes nothing', async () => {
   }
 })
 
+test('a chosen alias and level are written to groundhog.json', async () => {
+  const clone = githubClone()
+  const { dialog } = fakeDialog(['true', '', ['main'], '', '3', '60', 'sonnet', 'max', false])
+
+  await start(clone, dialog)
+
+  expect(JSON.parse(file(clone))).toMatchObject({ model: 'sonnet', effort: 'max' })
+})
+
+test('"other…" asks for the model name and writes it trimmed', async () => {
+  const clone = githubClone()
+  const answers = ['true', '', ['main'], '', '3', '60', 'other', ' claude-x-1 ', 'low', false]
+  const { dialog, shown } = fakeDialog(answers)
+
+  await start(clone, dialog)
+
+  expect(shown[7]).toMatchObject({
+    kind: 'select',
+    options: expect.arrayContaining([{ value: 'other', label: 'other…' }]),
+  })
+  const name = shown[8] as { kind: string; initialValue: string; validate: (v: string) => unknown }
+  expect(name).toMatchObject({ kind: 'text', initialValue: '' })
+  expect(name.validate(' ')).toBe('A model name is needed.')
+  expect(name.validate('x')).toBeUndefined()
+  expect(JSON.parse(file(clone))).toMatchObject({ model: 'claude-x-1', effort: 'low' })
+})
+
+test('a model typed in as "ask" is written, not taken for "ask at every start"', async () => {
+  const clone = githubClone()
+  const answers = ['true', '', ['main'], '', '3', '60', 'other', 'ask', 'high', false]
+
+  await start(clone, fakeDialog(answers).dialog)
+
+  expect(JSON.parse(file(clone))).toMatchObject({ model: 'ask' })
+})
+
+test('"ask at every start" writes no model or effort key', async () => {
+  const clone = githubClone()
+  const { dialog, shown } = fakeDialog(['true', '', ['main'], '', '3', '60', 'ask', 'ask', false])
+
+  await start(clone, dialog)
+
+  for (const question of shown.slice(7, 9)) {
+    expect(question).toMatchObject({
+      kind: 'select',
+      options: expect.arrayContaining([{ value: 'ask', label: 'ask at every start' }]),
+    })
+  }
+  const written = JSON.parse(file(clone))
+  expect(written).not.toHaveProperty('model')
+  expect(written).not.toHaveProperty('effort')
+})
+
+test.each<[string, object, (string | undefined)[], string | undefined]>([
+  ['no file', {}, ['ask', 'ask'], undefined],
+  ['an alias and a level', { model: 'haiku', effort: 'low' }, ['haiku', 'low'], undefined],
+  ['an alias, then "other…"', { model: 'haiku' }, ['haiku', 'ask'], ''],
+  ['a full model name', { model: 'claude-x-1' }, ['other', 'ask'], 'claude-x-1'],
+])('model and effort preselect the file with %s', async (_, keys, preselected, prefilled) => {
+  const clone = githubClone()
+  if (Object.keys(keys).length > 0) {
+    writeFileSync(
+      join(clone, 'groundhog.json'),
+      JSON.stringify({ checks: ['true'], targetBranches: ['main'], ...keys }),
+    )
+  }
+  const model = prefilled === undefined ? [preselected[0] as string] : ['other', 'x']
+  const { dialog, shown } = fakeDialog([
+    'true',
+    '',
+    ['main'],
+    '',
+    '3',
+    '60',
+    ...model,
+    'high',
+    false,
+  ])
+
+  await start(clone, dialog)
+
+  const selects = shown.filter((q) => (q as { kind: string }).kind === 'select')
+  expect(selects.map((q) => (q as { initialValue: string }).initialValue)).toEqual(preselected)
+  if (prefilled !== undefined) {
+    expect(shown[8]).toMatchObject({ kind: 'text', initialValue: prefilled })
+  }
+})
+
 test('Ctrl+C at the commit question leaves the file written and uncommitted', async () => {
   const clone = githubClone()
-  const { dialog } = fakeDialog(['true', '', ['main'], '', '3', '60', CANCEL])
+  const { dialog } = fakeDialog(['true', '', ['main'], '', '3', '60', 'ask', 'ask', CANCEL])
 
   const result = await start(clone, dialog)
 
@@ -315,7 +470,7 @@ test('on Yes with a failing pre-commit hook, init shows the error of git and kee
   const clone = githubClone()
   const hook = join(clone, '.git', 'hooks', 'pre-commit')
   writeFileSync(hook, '#!/bin/sh\necho "hook says no"\nexit 1\n', { mode: 0o755 })
-  const { dialog } = fakeDialog(['true', '', ['main'], '', '3', '60', true])
+  const { dialog } = fakeDialog(['true', '', ['main'], '', '3', '60', 'ask', 'ask', true])
 
   const result = await start(clone, dialog)
 
@@ -349,6 +504,8 @@ test('second call: existing values as defaults, sandbox.off is kept', async () =
     'x.com',
     '7',
     '120',
+    'ask',
+    'ask',
     false,
   ])
 
@@ -369,6 +526,8 @@ test('second call: existing values as defaults, sandbox.off is kept', async () =
     expect.objectContaining({ initialValue: 'x.com, y.com' }),
     expect.objectContaining({ initialValue: '7' }),
     expect.objectContaining({ initialValue: '120' }),
+    expect.objectContaining({ kind: 'select', initialValue: 'ask' }),
+    expect.objectContaining({ kind: 'select', initialValue: 'ask' }),
     expect.objectContaining({ kind: 'confirm' }),
   ])
   expect(JSON.parse(file(clone))).toEqual({
@@ -400,7 +559,18 @@ test('second call with an invalid file: show errors; on No the file stays unchan
 test('second call with an invalid file: on Yes create anew with fresh defaults', async () => {
   const clone = githubClone()
   writeFileSync(join(clone, 'groundhog.json'), 'broken')
-  const { dialog, shown } = fakeDialog([true, 'true', '', ['main'], '', '3', '60', false])
+  const { dialog, shown } = fakeDialog([
+    true,
+    'true',
+    '',
+    ['main'],
+    '',
+    '3',
+    '60',
+    'ask',
+    'ask',
+    false,
+  ])
 
   const result = await start(clone, dialog)
 
