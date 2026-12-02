@@ -321,7 +321,13 @@ export function board(options: BoardOptions = {}, plan: Section[] = []) {
     const run = runs.get(current)
     if (!run?.started) return ''
     const { spec, choice, versions, time } = run.started
-    const target = `${choice.targetBranch} → ${FINISH[choice.finish]}`
+    const target = [
+      `${choice.targetBranch} → ${FINISH[choice.finish]}`,
+      choice.model,
+      choice.effort,
+    ]
+      .filter(Boolean)
+      .join(' · ')
     const left = `${programName(versions)}  ${specPlace(spec, shownPosition)} · ${target}`
     const filled = Math.round((run.progress / 100) * BAR)
     const bar = `${'█'.repeat(filled)}${'░'.repeat(BAR - filled)}`

@@ -183,6 +183,25 @@ test('the menu shows the run, asks for target branch and finish and says that no
   expect(git(clone, 'branch', '--list', 'spec/*')).toBe('')
 })
 
+test('model and effort fixed in the project config are shown in the note and go into the choice', async () => {
+  const { clone, path } = ready({ config: { ...CONFIG, model: 'opus', effort: 'high' } })
+
+  const { result, shown } = await run({ clone, path }, ['develop', 'merge'])
+
+  expect((shown[0] as { text: string }).text.split('\n').slice(-2)).toEqual([
+    'Model: opus',
+    'Effort: high',
+  ])
+  if (!result.ok) throw new Error(result.message)
+  expect(result.choice).toEqual({
+    targetBranch: 'develop',
+    finish: 'merge',
+    model: 'opus',
+    effort: 'high',
+  })
+  result.release()
+})
+
 test('from a subdirectory the run starts in the repo root', async () => {
   const { clone, path } = ready()
   mkdirSync(join(clone, 'sub'))

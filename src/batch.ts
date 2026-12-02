@@ -244,7 +244,13 @@ async function run({
       logDir: log.path,
       tracker: ready.tracker,
       // The same sandbox around sessions and checks; without it no bypass (sandbox.off).
-      agent: claudeAgent({ repoUrl: ready.repoUrl, token, sandbox: ready.sandbox }),
+      agent: claudeAgent({
+        repoUrl: ready.repoUrl,
+        token,
+        sandbox: ready.sandbox,
+        model: ready.choice.model,
+        effort: ready.choice.effort,
+      }),
       sandbox: ready.sandbox ?? passthrough,
       clock: systemClock,
       report: log.report,

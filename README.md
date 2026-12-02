@@ -122,6 +122,8 @@ Without an argument, groundhog offers every **ready spec**: an open issue with a
   "setup": ["npm ci"],
   "attempts": 3,
   "sessionTimeLimit": 60,
+  "model": "opus",
+  "effort": "high",
   "targetBranches": ["main"],
   "sandbox": { "hosts": [], "off": false }
 }
@@ -133,6 +135,8 @@ Without an argument, groundhog offers every **ready spec**: an open issue with a
 | `setup`            | `[]`     | Shell commands, run once in a newly created worktree, in order. The first failing one halts the run.   |
 | `attempts`         | `3`      | Attempts per ticket, 1 to 10.                                                                          |
 | `sessionTimeLimit` | `60`     | Minutes after which a session is ended, 1 to 240. Running into it counts as a red attempt.             |
+| `model`            | none     | Model of every session, passed to `claude --model` unchanged: an alias such as `opus` or a full name.  |
+| `effort`           | none     | Effort of every session, passed to `claude --effort`: `low`, `medium`, `high`, `xhigh` or `max`.       |
 | `targetBranches`   | required | Branches a run may finish into. The first one is preselected.                                          |
 | `sandbox.hosts`    | `[]`     | Extra hosts the sandbox may reach, for example a private registry. A malformed entry stops the start.  |
 | `sandbox.off`      | `false`  | Turns the sandbox off. You get a warning at the start, and Claude runs in auto mode instead of bypass. |

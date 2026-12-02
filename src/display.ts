@@ -130,12 +130,16 @@ export function display(options: DisplayOptions = {}): (e: Event) => string[] {
           return diff(t, width - 2, s).map((l) => `  ${l}`)
         })
       case 'run-started': {
-        const finish = FINISH[e.choice.finish]
-        return [
-          s.dim(
-            `${programName(e.versions)} · ${specPlace(e.spec, options.position)} · target branch ${e.choice.targetBranch} · finish ${finish}`,
-          ),
+        const { targetBranch, finish, model, effort } = e.choice
+        const parts = [
+          programName(e.versions),
+          specPlace(e.spec, options.position),
+          `target branch ${targetBranch}`,
+          `finish ${FINISH[finish]}`,
+          model && `model ${model}`,
+          effort && `effort ${effort}`,
         ]
+        return [s.dim(parts.filter(Boolean).join(' · '))]
       }
       case 'ticket-taken':
         return ['', s.bold(`━━ #${e.ticket} taken`)]

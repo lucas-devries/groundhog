@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { EFFORTS, type Effort } from './choice.ts'
 import { hostRefusal } from './sandbox.ts'
 
 /** Attempts per ticket, unless the project config says otherwise. */
@@ -15,6 +16,10 @@ export interface Config {
   attempts: number
   /** Minutes after which a session is ended. */
   sessionTimeLimit: number
+  /** Passed through to `claude --model` unchanged: an alias or a full model name. */
+  model?: string
+  /** Passed through to `claude --effort`. */
+  effort?: Effort
   targetBranches: string[]
   sandbox: { hosts: string[]; off: boolean }
 }
@@ -73,6 +78,13 @@ export function readConfig(directory: string): ReadConfig {
   if (!wholeNumberUpTo(sessionTimeLimit, 240)) {
     errors.push('sessionTimeLimit: whole number of minutes from 1 to 240 expected')
   }
+  const { model, effort } = raw
+  if (model !== undefined && (typeof model !== 'string' || model.trim() === '')) {
+    errors.push('model: non-empty string expected')
+  }
+  if (effort !== undefined && !EFFORTS.includes(effort as Effort)) {
+    errors.push(`effort: one of ${EFFORTS.join(', ')} expected`)
+  }
   const targetBranches = list('targetBranches', raw.targetBranches, true)
   let sandbox: Record<string, unknown> = {}
   if (raw.sandbox !== undefined) {
@@ -92,6 +104,8 @@ export function readConfig(directory: string): ReadConfig {
     'setup',
     'attempts',
     'sessionTimeLimit',
+    'model',
+    'effort',
     'targetBranches',
     'sandbox',
   ])) {
@@ -109,6 +123,8 @@ export function readConfig(directory: string): ReadConfig {
       setup,
       attempts: attempts as number,
       sessionTimeLimit: sessionTimeLimit as number,
+      ...(model !== undefined && { model: model as string }),
+      ...(effort !== undefined && { effort: effort as Effort }),
       targetBranches,
       sandbox: { hosts, off: off as boolean },
     },

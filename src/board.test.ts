@@ -153,6 +153,24 @@ test.each(['漢', '🎉'])('the header is cut to the width in cells: target bran
   )
 })
 
+test('model and effort follow target branch and finish and are truncated with the left part', () => {
+  const choice = { targetBranch: 'main', finish: 'pr', model: 'opus', effort: 'high' } as const
+  const fixed = { ...started, choice }
+
+  expect(header([fixed], NOW, 80)).toBe(
+    'groundhog 1.2.3  Spec #25 · main → PR · opus · high ░░░░░░░░░░░░  0/0 done · 0m',
+  )
+  expect(header([fixed], NOW, 59)).toBe(
+    'groundhog 1.2.3  Spec #25 · main → PR · opus… 0/0 done · 0m',
+  )
+})
+
+test('only the model is shown when the effort is not fixed', () => {
+  const choice = { targetBranch: 'main', finish: 'pr', model: 'claude-opus-5-5' } as const
+
+  expect(header([{ ...started, choice }], NOW, 100)).toContain('main → PR · claude-opus-5-5 ')
+})
+
 test('before the first run the header is empty', () => {
   expect(header([])).toBe('')
 })

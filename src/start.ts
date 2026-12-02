@@ -458,6 +458,8 @@ async function menu(
         `Sandbox: ${sandbox.off ? 'off' : 'on (srt)'}`,
         `Attempts per ticket: ${config.attempts}`,
         `Session time limit: ${config.sessionTimeLimit} minutes`,
+        ...(config.model ? [`Model: ${config.model}`] : []),
+        ...(config.effort ? [`Effort: ${config.effort}`] : []),
       ].join('\n'),
       'This run',
     )
@@ -508,5 +510,6 @@ async function menu(
     if (!yes) throw new Abort(NOTHING_CHANGED)
   }
   dialog.outro('No more input needed from here on.')
-  return { targetBranch, finish }
+  const { model, effort } = config
+  return { targetBranch, finish, ...(model && { model }), ...(effort && { effort }) }
 }

@@ -7,6 +7,7 @@ All notable changes to groundhog. The format follows [Keep a Changelog](https://
 ### Added
 
 - **Configurable session time limit.** The new key `sessionTimeLimit` in `groundhog.json` sets the minutes after which a session is ended, 1 to 240, default 60. Running into it still counts as a red attempt; the feedback for the next attempt, the summary and the ticket comment name the configured minutes. An invalid value is reported with every other error of the file. `groundhog init` asks for it after the attempts, and the note "This run" at the start shows it. Checks, `setup`, `git` and the other time limits stay fixed.
+- **Model and effort per project.** The new optional keys `model` (any non-empty string, such as `opus` or a full model name) and `effort` (`low`, `medium`, `high`, `xhigh` or `max`) in `groundhog.json` are passed to every session as `--model` and `--effort`, with and without the sandbox, and in every attempt. `/usage` stays without them. The note "This run", the board header (`main → PR · opus · high`) and the start line of the run and its log show them. A key that is missing means no flag, as before. An invalid value is reported with every other error of the file.
 
 ## [0.3.1] - 2026-12-01
 

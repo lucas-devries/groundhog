@@ -1,7 +1,15 @@
-/** What a human chooses before a run, and the branch names of a run. */
+/** The effort levels `claude --effort` accepts. */
+export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+export type Effort = (typeof EFFORTS)[number]
+
+/** What applies to a run, chosen before it or fixed by the project config, and its branch names. */
 export interface Choice {
   targetBranch: string
   finish: 'merge' | 'pr' | 'none'
+  /** For every session; without it `claude` picks its own. */
+  model?: string
+  /** For every session; without it `claude` picks its own. */
+  effort?: Effort
 }
 
 /** The name of each finish, as menu and display show it. */

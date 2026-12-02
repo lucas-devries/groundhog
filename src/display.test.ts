@@ -393,6 +393,14 @@ test.each([
   expect(text([started('pr')], { position: { index: Math.min(2, total), total } })).toBe(header)
 })
 
+test('model and effort fixed for the run follow the finish in the header', () => {
+  const choice = { targetBranch: 'main', finish: 'pr', model: 'opus', effort: 'high' } as const
+
+  expect(text([{ ...started('pr'), choice } as Event])).toBe(
+    'groundhog · Spec #25 · target branch main · finish PR · model opus · effort high',
+  )
+})
+
 const finished = (finish: FinishResult): Event => ({
   type: 'run-finished',
   finish,
